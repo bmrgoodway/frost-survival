@@ -1,0 +1,12 @@
+{
+  "slug": "frost-survival",
+  "name": "화이트아웃 서바이벌",
+  "schema": "frost_survival",
+  "db_role": "frost_survival_dev",
+  "bucket": "frost-survival",
+  "function": "frost-survival-fn",
+  "secret_prefix": "FROST_SURVIVAL_",
+  "supabase_ref": "wjvqavianqceeyyxonfg",
+  "url": "https://bmrgoodway.github.io/frost-survival/",
+  "template": "bmr-app-templates v2"
+}
