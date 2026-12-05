@@ -446,6 +446,8 @@ body.storm .storm-fx { opacity: .16; }
   .keys-hint { display: none; }
   .hud-bottom { bottom: max(16px, env(safe-area-inset-bottom)); }
   .move-hint { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 178px); }
+  .joy { width: 108px; height: 108px; margin: -54px 0 0 -54px; }
+  .joy-knob { width: 48px; height: 48px; margin: -24px 0 0 -24px; }
   .pad-card { bottom: calc(max(16px, env(safe-area-inset-bottom)) + 200px); }
   .storm-banner { font-size: 11.5px; padding: 6px 12px; }
   .toast { font-size: 11.5px; top: 20%; padding: 7px 14px; }

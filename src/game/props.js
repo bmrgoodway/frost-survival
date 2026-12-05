@@ -255,12 +255,12 @@ export function makeFurnace(level = 1) {
   }
 
   // 깃발
-  const flagPole = post(1.7, -1.2, 3.2, 0.06);
+  const flagPole = post(1.7, -1.2, 3.1, 0.05);
   g.add(flagPole);
-  const flag = new THREE.Mesh(new THREE.PlaneGeometry(1.1, 0.6), new THREE.MeshBasicMaterial({
+  const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.45), new THREE.MeshBasicMaterial({
     color: '#4fc8ee', side: THREE.DoubleSide,
   }));
-  flag.position.set(2.2, 2.9, -1.2);
+  flag.position.set(2.05, 2.95, -1.2);
   g.add(flag);
 
   const light = new THREE.PointLight('#ffb266', 2.4, 16, 2);

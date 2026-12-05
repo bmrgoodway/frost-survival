@@ -138,7 +138,7 @@ export class Game {
     this.aspect = w / h;
     const portrait = this.aspect < 0.85;
     this.camConf = portrait
-      ? { dist: 15.4, height: 15.6, fov: 52, look: 0.9, lookZ: 3.6 }
+      ? { dist: 15.4, height: 15.6, fov: 52, look: 0.9, lookZ: 2.4 }
       : { dist: 18.5, height: 18.2, fov: 42, look: 0.6, lookZ: 1.4 };
     this.camera.fov = this.camConf.fov;
     this.camera.updateProjectionMatrix();
@@ -920,7 +920,7 @@ export class Game {
     const tx = P.x;
     const tz = P.z;
     const desired = new THREE.Vector3(tx, c.height, tz + c.dist);
-    this.camera.position.lerp(desired, Math.min(1, dt * 3.4));
+    this.camera.position.lerp(desired, Math.min(1, dt * 4.6));
     const look = new THREE.Vector3(tx, c.look, tz + c.lookZ);
     this._look = this._look || look.clone();
     this._look.lerp(look, Math.min(1, dt * 4.2));

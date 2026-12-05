@@ -39,7 +39,7 @@ export function makeCharacter({ kind = 'hero' } = {}) {
   /* 몸통(파카) */
   const torso = new THREE.Group();
   torso.position.y = 0.46;
-  const coat = box(0.68, 0.72, 0.46, P.coat);
+  const coat = box(0.72, 0.72, 0.46, P.coat);
   coat.position.y = 0.38;
   torso.add(coat);
   const skirt = box(0.78, 0.3, 0.54, P.coatDark);
@@ -75,9 +75,11 @@ export function makeCharacter({ kind = 'hero' } = {}) {
     torso.add(strap);
   }
 
+  root.add(torso);
+
   /* 머리 (털 후드 + 얼굴) */
   const head = new THREE.Group();
-  head.position.set(0, 1.42, 0.04);
+  head.position.set(0, 1.42, 0.09);
   const hood = new THREE.Mesh(new THREE.SphereGeometry(0.245, 14, 12), mat(P.fur));
   hood.scale.set(1, 1.02, 0.94);
   hood.position.z = -0.04;
