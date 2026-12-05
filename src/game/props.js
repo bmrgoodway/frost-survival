@@ -232,26 +232,26 @@ export function makeFurnace(level = 1) {
     g.add(s);
   }
 
-  // 레벨이 오르면 돌벽이 높아집니다
+  // 레벨이 오르면 돌벽이 높아집니다 (불이 보이도록 위는 열어 둡니다)
   if (level >= 2) {
-    const wall = new THREE.Mesh(new THREE.CylinderGeometry(1.36, 1.42, 0.9, 9, 1, true), lam('#8b9daf'));
-    wall.position.y = 0.9;
+    const wall = new THREE.Mesh(new THREE.CylinderGeometry(1.34, 1.44, 0.62, 9, 1, true), lam('#8b9daf'));
+    wall.position.y = 0.78;
     g.add(wall);
-    const capRing = new THREE.Mesh(new THREE.TorusGeometry(1.34, 0.12, 6, 9), lam('#f2f9ff'));
+    const capRing = new THREE.Mesh(new THREE.TorusGeometry(1.33, 0.11, 6, 9), lam('#f2f9ff'));
     capRing.rotation.x = Math.PI / 2;
-    capRing.position.y = 1.35;
+    capRing.position.y = 1.08;
     g.add(capRing);
   }
   if (level >= 3) {
-    const wall2 = new THREE.Mesh(new THREE.CylinderGeometry(1.28, 1.34, 0.75, 9, 1, true), lam('#7f92a5'));
-    wall2.position.y = 1.7;
+    const wall2 = new THREE.Mesh(new THREE.CylinderGeometry(1.16, 1.3, 0.5, 9, 1, true), lam('#7f92a5'));
+    wall2.position.y = 1.32;
     g.add(wall2);
-    const pot = new THREE.Mesh(new THREE.ConeGeometry(1.3, 0.8, 9), lam('#8193a6'));
-    pot.position.y = 2.35;
-    g.add(pot);
-    const cap = snowCap(0.8, 0.5);
-    cap.position.y = 2.72;
-    g.add(cap);
+    const ring2 = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.09, 6, 9), lam('#eef7ff'));
+    ring2.rotation.x = Math.PI / 2;
+    ring2.position.y = 1.57;
+    g.add(ring2);
+    fire.scale.set(1.05, 1.35, 1.05);
+    fireCore.scale.set(1.05, 1.3, 1.05);
   }
 
   // 깃발

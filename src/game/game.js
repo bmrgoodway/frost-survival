@@ -475,8 +475,9 @@ export class Game {
     const u = mesh.userData;
     if (!u || !u.fire) return;
     const f = 0.86 + Math.sin(this.time * 11) * 0.1 + Math.sin(this.time * 27) * 0.05;
-    u.fire.scale.set(f, 0.9 + Math.sin(this.time * 9) * 0.12, f);
-    u.fireCore.scale.set(0.9 + Math.sin(this.time * 15) * 0.08, f, 0.9);
+    const tall = (u.level || 1) >= 3 ? 1.35 : 1;
+    u.fire.scale.set(f * (tall > 1 ? 1.06 : 1), (0.9 + Math.sin(this.time * 9) * 0.12) * tall, f * (tall > 1 ? 1.06 : 1));
+    u.fireCore.scale.set(0.9 + Math.sin(this.time * 15) * 0.08, f * tall, 0.9);
     if (u.light) u.light.intensity = 2.1 + Math.sin(this.time * 13) * 0.5 + (this.storm.active ? 1.2 : 0);
     if (u.flag) u.flag.rotation.y = Math.sin(this.time * 2.2) * 0.25;
   }
