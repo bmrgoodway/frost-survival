@@ -871,7 +871,7 @@ function refreshPanel(snap) {
     } else {
       const cost = U.costs[lv];
       ref.cost.textContent = costText(cost) + (gate ? '' : ' · 잠김');
-      ref.btn.textContent = role === 'guest' ? '방장에게 요청' : '강화';
+      ref.btn.textContent = game?.role === 'guest' ? '방장에게 요청' : '강화';
       ref.btn.classList.remove('max');
       ref.btn.disabled = !gate || Object.entries(cost).some(([k, v]) => s.res[k] < v);
     }
