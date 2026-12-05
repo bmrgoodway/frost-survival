@@ -63,63 +63,6 @@ Deno.serve(async (req) => {
     if (path === '/hello') {
       return json(req, 200, { app: SCHEMA, user, example_secret_set: Boolean(secret('EXAMPLE_KEY')), time: new Date().toISOString() });
     }
-    if (path === '/init-saves') {
-      if (!db) return json(req, 503, { error: 'no db' });
-      await db.unsafe(`
-create table if not exists frost_survival.saves (
-  id bigint generated always as identity primary key,
-  owner uuid default bmr.uid(),
-  slot text,
-  code text,
-  nick text,
-  chapter int not null default 1 check (chapter between 1 and 3),
-  play_time int not null default 0,
-  data jsonb not null default '{}'::jsonb,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now(),
-  constraint saves_kind check (
-    (owner is not null and slot is not null and code is null)
-    or (owner is null and code is not null and slot is null)
-  ),
-  constraint saves_code_format check (code is null or code ~ '^[0-9]{6}$')
-);
-create unique index if not exists saves_owner_slot_key on frost_survival.saves (owner, slot);
-create unique index if not exists saves_code_key on frost_survival.saves (code);
-create index if not exists saves_updated_idx on frost_survival.saves (updated_at desc);
-alter table frost_survival.saves enable row level security;
-drop policy if exists "내 세이브 읽기" on frost_survival.saves;
-create policy "내 세이브 읽기" on frost_survival.saves for select to authenticated using (owner = (select bmr.uid()));
-drop policy if exists "내 세이브 쓰기" on frost_survival.saves;
-create policy "내 세이브 쓰기" on frost_survival.saves for insert to authenticated with check (owner = (select bmr.uid()));
-drop policy if exists "내 세이브 고치기" on frost_survival.saves;
-create policy "내 세이브 고치기" on frost_survival.saves for update to authenticated using (owner = (select bmr.uid())) with check (owner = (select bmr.uid()));
-drop policy if exists "내 세이브 지우기" on frost_survival.saves;
-create policy "내 세이브 지우기" on frost_survival.saves for delete to authenticated using (owner = (select bmr.uid()));
-grant select, insert, update, delete on frost_survival.saves to authenticated;
-create or replace function frost_survival.save_code_put(p_code text, p_chapter int, p_play_time int, p_data jsonb, p_nick text default null)
-returns jsonb language plpgsql security definer set search_path = '' as $$
-declare v_code text := regexp_replace(coalesce(p_code, ''), '[^0-9]', '', 'g');
-begin
-  if length(v_code) <> 6 then raise exception '코드는 숫자 6자리여야 합니다' using errcode = '22023'; end if;
-  if p_data is null or jsonb_typeof(p_data) <> 'object' then raise exception '저장 내용이 비어 있습니다' using errcode = '22023'; end if;
-  if octet_length(p_data::text) > 65536 then raise exception '저장 내용이 너무 큽니다' using errcode = '22023'; end if;
-  insert into frost_survival.saves (owner, slot, code, nick, chapter, play_time, data, updated_at)
-  values (null, null, v_code, left(coalesce(p_nick, ''), 12), greatest(1, least(3, coalesce(p_chapter, 1))), greatest(0, coalesce(p_play_time, 0)), p_data, now())
-  on conflict (code) do update set chapter = excluded.chapter, play_time = excluded.play_time, data = excluded.data, nick = excluded.nick, updated_at = now();
-  delete from frost_survival.saves where code is not null and updated_at < now() - interval '60 days';
-  return jsonb_build_object('ok', true, 'code', v_code);
-end; $$;
-create or replace function frost_survival.save_code_get(p_code text)
-returns table (chapter int, play_time int, data jsonb, nick text, updated_at timestamptz)
-language sql security definer stable set search_path = '' as $$
-  select s.chapter, s.play_time, s.data, s.nick, s.updated_at from frost_survival.saves s
-  where s.code = regexp_replace(coalesce(p_code, ''), '[^0-9]', '', 'g') limit 1;
-$$;
-grant execute on function frost_survival.save_code_put(text, int, int, jsonb, text) to anon, authenticated;
-grant execute on function frost_survival.save_code_get(text) to anon, authenticated;
-      `);
-      return json(req, 200, { ok: true, migrated: true });
-    }
     if (!db) return json(req, 503, { error: '서버 설정이 아직 끝나지 않았습니다 (DB 연결 정보 없음).' });
     if (path === '/documents' && req.method === 'GET') {
       const c = new URL(req.url).searchParams.get('collection') ?? '';
