@@ -146,7 +146,7 @@ export const CHAPTERS = [
     tag: 'CHAPTER 03',
     accent: '#b8722f',
     sky: '#e6d9c8', fog: '#e2d3bf', fogFar: 126,
-    start: { pos: { x: 0, z: 2.4 }, res: { cash: 48, wood: 34, meat: 10, gold: 4, coal: 8 } },
+    start: { pos: { x: 0, z: -2.6 }, res: { cash: 48, wood: 34, meat: 10, gold: 4, coal: 8 } },
     buildings: [
       {
         ...FURNACE, pad: { x: 0, z: 6.2 },
