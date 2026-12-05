@@ -138,7 +138,7 @@ export class Game {
     this.aspect = w / h;
     const portrait = this.aspect < 0.85;
     this.camConf = portrait
-      ? { dist: 15.4, height: 15.6, fov: 52, look: 0.9, lookZ: 2.4 }
+      ? { dist: 15.0, height: 15.6, fov: 52, look: 0.9, lookZ: 1.6 }
       : { dist: 18.5, height: 18.2, fov: 42, look: 0.6, lookZ: 1.4 };
     this.camera.fov = this.camConf.fov;
     this.camera.updateProjectionMatrix();

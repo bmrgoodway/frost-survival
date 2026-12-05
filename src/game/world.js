@@ -288,8 +288,8 @@ export class World {
       }
       // 기지 주변은 비워 둡니다
       if (Math.abs(x) < 15.5 && z > -6 && z < 22) continue;
-      if (z > 19.5 && Math.abs(x) < 20) continue;
-      if (z > 8 && z < 22 && Math.abs(x) < 16) continue;
+      if (z > 17 && z < 19.5 && Math.abs(x) < 8) continue;
+      if (z > 8 && z < 19.2 && Math.abs(x) < 15.5) continue;
       if (spots.some((s) => Math.hypot(s.x - x, s.z - z) < 2.5)) continue;
       spots.push({ x, z });
       const s = rnd(0.85, 1.55);
