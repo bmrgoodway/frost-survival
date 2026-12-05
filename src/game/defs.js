@@ -149,7 +149,7 @@ export const CHAPTERS = [
     start: { pos: { x: 0, z: -2.6 }, res: { cash: 48, wood: 34, meat: 10, gold: 4, coal: 8 } },
     buildings: [
       {
-        ...FURNACE, pad: { x: 0, z: 6.2 },
+        ...FURNACE, pad: { ...FURNACE.pad, z: 6.2 },
       },
       BENCH,
       {

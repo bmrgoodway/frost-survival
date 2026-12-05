@@ -234,12 +234,13 @@ function createGame() {
     role: 'solo',
     me: { id: 'host', nick: nick || '나' },
   });
+  const devMode = new URLSearchParams(location.search).has('dev');
   window.__frost = {
     state: () => game.snapshot(),
     net: () => (net ? { code: net.code, role, players: net.players, stats: net.stats } : null),
     chapter: () => game.chapterId,
-    // 확인용 손잡이 (테스트에서 이벤트·자원·클리어를 바로 만들어 봅니다)
-    dev: {
+    // 확인용 손잡이 — 주소에 ?dev=1 이 있을 때만 열립니다
+    dev: !devMode ? undefined : {
       event: (type) => { game.events.next = 1e9; game.events.start(type); return game.events.hudState(); },
       addRes: (k, v) => game.addRes(k, v),
       storm: () => { game.storm.next = 0; },

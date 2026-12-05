@@ -1048,6 +1048,15 @@ export class Game {
     };
   }
 
+  /** 3장 마지막 목표(야수 3웨이브)를 위해 건물을 다 세우면 습격만 이어집니다 */
+  forcedEventType() {
+    if (this.chapterId !== 3) return null;
+    if (this.events.wavesCleared >= 3) return null;
+    const builds = goalList(this.chapterId, { built: this.built, stormsSurvived: this.stormsSurvived, wavesCleared: 0 })
+      .filter((g) => g.id.startsWith('b:'));
+    return builds.every((g) => g.done) ? 'wolves' : null;
+  }
+
   checkGoals() {
     if (this.cleared || this.role === 'guest') return;
     const state = { built: this.built, stormsSurvived: this.stormsSurvived, wavesCleared: this.events.wavesCleared };

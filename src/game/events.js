@@ -131,7 +131,7 @@ export class Events {
       if (this.furnaceOff > 0) this.furnaceOff = Math.max(0, this.furnaceOff - dt);
       this.next -= dt;
       if (this.next <= 0 && g.mode === 'play' && g.playTime > 20) {
-        this.start(this.pickType());
+        this.start(g.forcedEventType?.() || this.pickType());
         this.next = 1e9; // 이벤트가 끝나면 다시 예약
       }
       return;
@@ -271,6 +271,7 @@ export class Events {
       for (const [k, v] of Object.entries(def.reward)) g.addRes(k, v, { text: false });
       g.texts.show('성공!', new THREE.Vector3(this.active.x, 3, this.active.z), '#8ef7c0', 4);
       this.history.push({ type, ok: true, at: g.playTime });
+      if (type === 'wolves') this.wavesCleared += 1;
     } else {
       g.toast(`${def.icon} ${def.title} 실패 — 다음 기회를 노리세요`, 'warn');
       this.history.push({ type, ok: false, at: g.playTime });
