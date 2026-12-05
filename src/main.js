@@ -207,6 +207,7 @@ const ui = {
     const box = $('#clear-reward');
     box.innerHTML = '';
     for (const [k, v] of Object.entries(info.reward || {})) {
+      if (!v) continue;
       box.appendChild(el('span', 'reward-chip', `+${v} ${RES[k]?.name || k}`));
     }
     const btn = $('#btn-next-chapter');
@@ -657,6 +658,18 @@ $('#btn-net-solo').addEventListener('click', () => {
   game.setPaused(false);
   $('#room-chip').classList.add('hidden');
   toast('혼자 플레이로 이어갑니다');
+});
+$('#btn-net-retry').addEventListener('click', async () => {
+  if (!net) return;
+  $('#net-overlay').classList.add('hidden');
+  const code = net.code;
+  roomMsg('다시 접속하는 중…');
+  await net.leave();
+  role = 'guest';
+  net = new Room({ code, nick, role: 'guest', chapterId: progress.chapter });
+  wireRoom(net);
+  try { await net.join(); net.hello(); game.setPaused(false); toast('방에 다시 접속했습니다'); }
+  catch { toast('다시 접속하지 못했습니다', 'warn'); }
 });
 $('#btn-net-menu').addEventListener('click', () => { location.href = location.pathname; });
 
