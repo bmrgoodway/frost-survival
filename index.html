@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no">
 <title>화이트아웃 서바이벌 · BMR APPS</title>
-<meta name="description" content="화이트아웃 서바이벌 — 눈 덮인 숲에서 나무를 베고 기지를 세워 눈보라를 버티는 3D 아케이드 서바이벌. BMR APPS.">
+<meta name="description" content="화이트아웃 서바이벌 — 눈 덮인 숲에서 나무를 베고 기지를 세워 눈보라를 버티는 3D 아케이드 서바이벌. 친구와 함께, 세 챕터의 시나리오. BMR APPS.">
 <meta name="theme-color" content="#d9ecfb">
 <meta name="robots" content="noindex">
 <link rel="icon" href="https://wjvqavianqceeyyxonfg.supabase.co/functions/v1/hub-favicon?slug=frost-survival">
@@ -26,6 +26,11 @@
         <span class="chip-k">기지</span>
         <b id="hud-level">Lv.1</b>
         <span class="mini-bar"><i id="hud-levelbar"></i></span>
+      </div>
+      <div class="chip chapter" id="hud-chapterchip">
+        <span class="chip-k">챕터</span>
+        <b id="hud-chapter">1</b>
+        <span id="hud-chapter-name" class="chip-nm">설원 첫 야영지</span>
       </div>
       <div class="chip temp">
         <span class="chip-k">온도</span>
@@ -68,10 +73,33 @@
         </span>
         <b id="hud-gold">0</b>
       </div>
+      <div class="res" data-kind="coal">
+        <span class="res-ico" aria-hidden="true">
+          <svg viewBox="0 0 32 32" role="img"><path d="M9 21 6 13l6-5 7 2 4 7-4 7H12Z" fill="#3c4652"/><path d="M13 21 11 14l5-3 5 3-3 7Z" fill="#59636f"/><path d="M17 8l5 2 3 5-2 2-4-6Z" fill="#2b333d"/><path d="M10 13l4-4 3 1-4 5Z" fill="#7a8693"/></svg>
+        </span>
+        <b id="hud-coal">0</b>
+      </div>
     </div>
     <button id="btn-mute" class="round-btn" type="button" aria-label="소리 끄기" aria-pressed="false">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9h3l4-3v12l-4-3H4z" fill="currentColor"/><path id="mute-waves" d="M15 8.5a5 5 0 0 1 0 7M17.6 6a8.4 8.4 0 0 1 0 12" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round"/><path id="mute-x" d="M15.5 9.5l5 5m0-5l-5 5" stroke="currentColor" stroke-width="1.8" fill="none" stroke-linecap="round" opacity="0"/></svg>
     </button>
+  </div>
+
+  <div id="room-chip" class="room-chip hidden">
+    <span class="rc-k">친구 방</span>
+    <b id="rc-code">———</b>
+    <button id="rc-copy" class="rc-btn" type="button">링크 복사</button>
+    <span id="rc-players" class="rc-players"></span>
+  </div>
+
+  <div id="event-banner" class="event-banner" aria-live="polite">
+    <span id="ev-ico" class="ev-ico" aria-hidden="true">🆘</span>
+    <div class="ev-body">
+      <b id="ev-title">돌발 이벤트</b>
+      <span id="ev-desc"></span>
+      <span class="ev-meta"><span id="ev-hint"></span><i id="ev-timer">0:00</i></span>
+      <span class="ev-bar"><i id="ev-fill"></i></span>
+    </div>
   </div>
 
   <div class="hud-bottom">
@@ -79,6 +107,11 @@
       <span class="bb-ico" aria-hidden="true">🏕️</span>
       <span class="bb-txt">기지 관리</span>
       <span id="base-badge" class="bb-badge">1</span>
+    </button>
+    <button id="btn-goals" class="base-btn goals" type="button">
+      <span class="bb-ico" aria-hidden="true">📋</span>
+      <span class="bb-txt">목표</span>
+      <span id="goals-badge" class="bb-badge">0/6</span>
     </button>
     <div class="keys-hint"><b>WASD</b> 또는 드래그로 이동 · 나무·광석에 다가가면 자동 채집</div>
   </div>
@@ -120,19 +153,119 @@
       <span class="l2">서바이벌</span>
       <em>WHITEOUT&nbsp;SURVIVAL</em>
     </div>
-    <p class="start-sub">눈 덮인 숲에서 나무를 베고, 화로를 지어 기지를 키워<br>몰려오는 눈보라를 버텨내세요.</p>
+    <p class="start-sub">눈 덮인 숲에서 나무를 베고, 화로를 지어 기지를 키워<br>몰려오는 눈보라를 버텨내세요. 세 개의 시나리오, 최대 4인 협동.</p>
     <button id="btn-play" class="play-btn" type="button">
       <span id="play-label">지금 플레이</span>
       <i class="play-ico" aria-hidden="true">▶</i>
     </button>
+    <div class="start-menu">
+      <button id="btn-chapters" class="menu-btn" type="button"><b>🗺️</b> 챕터 선택</button>
+      <button id="btn-saves" class="menu-btn" type="button"><b>💾</b> 세이브 · 코드</button>
+      <button id="btn-room" class="menu-btn" type="button"><b>👥</b> 친구와 함께</button>
+    </div>
+    <div id="invite-note" class="invite-note hidden"></div>
     <div class="start-chips">
       <span><b>🪓</b> 나무 베기</span>
       <span><b>🔥</b> 화로 · 체온</span>
       <span><b>🏕️</b> 기지 확장</span>
       <span><b>🌀</b> 눈보라 생존</span>
+      <span><b>🐺</b> 돌발 이벤트</span>
     </div>
-    <div class="start-best">최고 기지 <b id="best-level">Lv.1</b><span class="dot"></span>진행 상황은 이 기기에 저장됩니다</div>
+    <div class="start-best"><span id="start-chapter">챕터 1 · 설원 첫 야영지</span><span class="dot"></span><span id="start-slot">자동 저장</span><span class="dot"></span>최고 기지 <b id="best-level">Lv.1</b></div>
     <footer class="start-foot">별무리 개발자들이 함께 만들고 나누는 공간 · <span>BMR APPS</span></footer>
+  </div>
+</div>
+
+<!-- ── 챕터 선택 ──────────────────────────────────────────── -->
+<div id="screen-chapters" class="screen hidden">
+  <div class="sheet">
+    <div class="sheet-head">
+      <div><span class="eyebrow">시나리오</span><h2>챕터 선택</h2></div>
+      <button class="round-btn dark sheet-close" type="button" data-close="screen-chapters" aria-label="닫기">✕</button>
+    </div>
+    <p class="sheet-note">챕터를 마치면 다음 챕터가 열립니다. 진행 상황은 챕터별로 따로 저장됩니다.</p>
+    <div id="chapter-list" class="chapter-list"></div>
+  </div>
+</div>
+
+<!-- ── 세이브 / 코드 ─────────────────────────────────────── -->
+<div id="screen-saves" class="screen hidden">
+  <div class="sheet">
+    <div class="sheet-head">
+      <div><span class="eyebrow">저장</span><h2>세이브 · 코드</h2></div>
+      <button class="round-btn dark sheet-close" type="button" data-close="screen-saves" aria-label="닫기">✕</button>
+    </div>
+
+    <h3 class="sheet-h">이 기기 저장 슬롯</h3>
+    <div id="slot-list" class="slot-list"></div>
+
+    <h3 class="sheet-h">클라우드 <span id="cloud-who">로그인하면 다른 기기에서도 이어서</span></h3>
+    <div class="cloud-row">
+      <button id="btn-login" class="mini-btn" type="button">구글로 로그인</button>
+      <button id="btn-logout" class="mini-btn ghost hidden" type="button">로그아웃</button>
+      <button id="btn-cloud-up" class="mini-btn" type="button">☁️ 클라우드에 저장</button>
+      <button id="btn-cloud-load" class="mini-btn ghost" type="button">클라우드에서 불러오기</button>
+    </div>
+    <div id="cloud-list" class="cloud-list"></div>
+
+    <h3 class="sheet-h">6자리 코드 <span>로그인 없이 다른 기기로</span></h3>
+    <div class="code-row">
+      <input id="code-input" class="code-input" inputmode="numeric" maxlength="6" placeholder="000000" aria-label="6자리 코드">
+      <button id="btn-code-gen" class="mini-btn ghost" type="button">새 코드</button>
+      <button id="btn-code-save" class="mini-btn" type="button">이 코드로 저장</button>
+      <button id="btn-code-load" class="mini-btn ghost" type="button">이 코드로 시작</button>
+    </div>
+    <p id="save-msg" class="save-msg" role="status"></p>
+    <p class="sheet-note">코드는 6자리 숫자이며 60일 동안 보관됩니다. 코드를 아는 사람은 그 저장을 불러올 수 있으니 공유에 주의하세요.</p>
+  </div>
+</div>
+
+<!-- ── 친구와 함께 (멀티 로비) ─────────────────────────────── -->
+<div id="screen-room" class="screen hidden">
+  <div class="sheet">
+    <div class="sheet-head">
+      <div><span class="eyebrow">협동</span><h2>친구와 함께</h2></div>
+      <button class="round-btn dark sheet-close" type="button" data-close="screen-room" aria-label="닫기">✕</button>
+    </div>
+    <label class="field-label" for="nick-input">내 이름</label>
+    <input id="nick-input" class="text-input" maxlength="12" placeholder="예: 은길" autocomplete="off">
+    <div class="room-grid">
+      <div class="room-box">
+        <h3 class="sheet-h">방 만들기</h3>
+        <p class="sheet-note">방장이 되어 세계를 이끕니다. 최대 4명.</p>
+        <div class="room-code-big" id="my-code">——————</div>
+        <div class="room-actions">
+          <button id="btn-room-create" class="mini-btn" type="button">방 만들기</button>
+          <button id="btn-room-copy" class="mini-btn ghost" type="button" disabled>초대 링크 복사</button>
+          <button id="btn-room-start" class="mini-btn" type="button" disabled>이 방으로 시작</button>
+        </div>
+      </div>
+      <div class="room-box">
+        <h3 class="sheet-h">방 참가</h3>
+        <p class="sheet-note">친구에게 받은 6자리 방 코드를 넣으세요.</p>
+        <input id="room-code-input" class="code-input" maxlength="6" placeholder="AB12CD" aria-label="방 코드" autocomplete="off">
+        <div class="room-actions">
+          <button id="btn-room-join" class="mini-btn" type="button">참가하기</button>
+          <button id="btn-room-leave" class="mini-btn ghost hidden" type="button">방 나가기</button>
+        </div>
+      </div>
+    </div>
+    <div id="room-players" class="room-players"></div>
+    <p id="room-msg" class="save-msg" role="status"></p>
+  </div>
+</div>
+
+<!-- ── 챕터 클리어 ───────────────────────────────────────── -->
+<div id="screen-clear" class="screen hidden">
+  <div class="sheet clear-sheet">
+    <span class="clear-tag" id="clear-tag">CHAPTER CLEAR</span>
+    <h2 id="clear-title">챕터 클리어!</h2>
+    <p id="clear-desc" class="sheet-note"></p>
+    <div id="clear-reward" class="clear-reward"></div>
+    <div class="room-actions center">
+      <button id="btn-next-chapter" class="mini-btn" type="button">다음 챕터 시작</button>
+      <button id="btn-clear-close" class="mini-btn ghost" type="button">계속 둘러보기</button>
+    </div>
   </div>
 </div>
 
@@ -157,6 +290,31 @@
   <div id="pn-sell" class="pn-list"></div>
   <button id="pn-reset" class="pn-reset" type="button">기록 초기화</button>
   <p class="pn-note">바닥의 점선 존에 서 있으면 자원이 자동으로 들어가 건물이 완성됩니다.</p>
+</div>
+
+<!-- ── 목표 패널 ──────────────────────────────────────────── -->
+<div id="goals-panel" class="panel hidden" role="dialog" aria-label="챕터 목표">
+  <div class="panel-head">
+    <div>
+      <span class="eyebrow" id="gp-tag">CHAPTER 01</span>
+      <h2 id="gp-title">설원 첫 야영지</h2>
+    </div>
+    <button id="gp-close" class="round-btn dark" type="button" aria-label="닫기">✕</button>
+  </div>
+  <p id="gp-sub" class="pn-note left"></p>
+  <div id="gp-list" class="goal-list"></div>
+  <p class="pn-note">목표를 모두 이루면 챕터가 클리어되고 다음 챕터가 열립니다.</p>
+</div>
+
+<div id="net-overlay" class="net-overlay hidden">
+  <div class="net-card">
+    <b id="net-title">방장이 나갔습니다</b>
+    <p id="net-desc">친구 방이 닫혔습니다. 혼자 계속하거나 메뉴로 돌아갈 수 있습니다.</p>
+    <div class="room-actions center">
+      <button id="btn-net-solo" class="mini-btn" type="button">혼자 계속하기</button>
+      <button id="btn-net-menu" class="mini-btn ghost" type="button">메뉴로</button>
+    </div>
+  </div>
 </div>
 
 <script type="module" src="/src/main.js"></script>

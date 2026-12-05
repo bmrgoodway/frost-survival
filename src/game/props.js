@@ -1,6 +1,5 @@
 import * as THREE from 'three';
 import { canvasTexture, roundRect, drawResIcon, blobShadow, rnd, signTexture, clamp } from './util.js';
-import { BUILDINGS } from './defs.js';
 
 const lam = (color, opts = {}) => new THREE.MeshLambertMaterial({ color, flatShading: true, ...opts });
 
@@ -567,6 +566,12 @@ export function makeBuildingMesh(id, level = 1) {
     case 'hunt': return makeHunt();
     case 'mine': return makeMine();
     case 'gate': return makeGate();
+    case 'drill': return makeDrill();
+    case 'pipe': return makePipe();
+    case 'boiler': return makeBoiler();
+    case 'generator': return makeGenerator();
+    case 'rail': return makeRail();
+    case 'fuel': return makeFuelDepot();
     default: return new THREE.Group();
   }
 }
@@ -708,4 +713,344 @@ export class Smoke {
       }
     }
   }
+}
+
+/* ── 시나리오 2·3 건물 ─────────────────────────────── */
+
+export function makeDrill() {
+  const g = new THREE.Group();
+  // 받침대
+  const base = new THREE.Mesh(new THREE.BoxGeometry(2.6, 0.3, 2.0), lam('#7c8794'));
+  base.position.y = 0.15;
+  g.add(base);
+  // 굴착 기둥 네 개 (삼각대)
+  for (const [x, z] of [[-1.0, -0.7], [1.0, -0.7], [0, 0.85]]) {
+    const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 2.5, 6), lam('#a9743d'));
+    leg.position.set(x, 1.35, z);
+    leg.rotation.z = x * 0.16;
+    leg.rotation.x = -z * 0.12;
+    g.add(leg);
+  }
+  const crown = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.22, 0.5), lam('#8a5c2d'));
+  crown.position.y = 2.5;
+  g.add(crown);
+  // 드릴 비트
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 1.5, 6), lam('#c6d3e0'));
+  shaft.position.y = 1.6;
+  g.add(shaft);
+  const bit = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.6, 7), lam('#e5eef7'));
+  bit.position.y = 0.75;
+  bit.rotation.x = Math.PI;
+  g.add(bit);
+  // 석탄 더미
+  for (let i = 0; i < 7; i++) {
+    const c = new THREE.Mesh(new THREE.DodecahedronGeometry(rnd(0.16, 0.3), 0), lam(i % 2 ? '#3d4652' : '#2c343e'));
+    c.position.set(rnd(-1.0, 1.0), 0.3 + rnd(0, 0.25), rnd(-0.9, 0.5));
+    c.rotation.set(rnd(0, 3), rnd(0, 3), 0);
+    g.add(c);
+  }
+  const lamp = new THREE.PointLight('#8fd7ff', 1.1, 9, 2);
+  lamp.position.set(0, 2.1, 0);
+  g.add(lamp);
+  g.add(blobShadow(2.0, 0.45));
+  g.userData = { bit };
+  return g;
+}
+
+export function makePipe() {
+  const g = new THREE.Group();
+  // 지면 위 난방 파이프 (ㄷ자로 기지를 감싸는 느낌)
+  const pipeMat = lam('#b9c9d8');
+  const insul = lam('#e6a23c');
+  const seg = (x1, z1, x2, z2, y = 0.55) => {
+    const dx = x2 - x1, dz = z2 - z1;
+    const len = Math.hypot(dx, dz);
+    const m = new THREE.Mesh(new THREE.CylinderGeometry(0.17, 0.17, len, 8), pipeMat);
+    m.position.set((x1 + x2) / 2, y, (z1 + z2) / 2);
+    m.rotation.z = Math.PI / 2;
+    m.rotation.y = -Math.atan2(dz, dx);
+    g.add(m);
+    const band = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.16, 8), insul);
+    band.position.set((x1 + x2) / 2, y, (z1 + z2) / 2);
+    band.rotation.copy(m.rotation);
+    g.add(band);
+    return m;
+  };
+  seg(-1.7, -1.0, 1.7, -1.0);
+  seg(-1.7, -1.0, -1.7, 1.1);
+  seg(1.7, -1.0, 1.7, 1.1);
+  seg(-1.7, 1.1, 1.7, 1.1);
+  // 받침 나무
+  for (const [x, z] of [[-1.7, -1.0], [1.7, -1.0], [-1.7, 1.1], [1.7, 1.1]]) {
+    const stand = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.09, 0.55, 5), lam('#8a5c2d'));
+    stand.position.set(x, 0.27, z);
+    g.add(stand);
+  }
+  // 압력 게이지
+  const gaugePost = post(0, 1.7, 1.5, 0.06);
+  g.add(gaugePost);
+  const gauge = new THREE.Mesh(new THREE.CylinderGeometry(0.3, 0.3, 0.1, 12), lam('#e9f2fa'));
+  gauge.position.set(0, 1.65, 1.7);
+  gauge.rotation.x = Math.PI / 2;
+  g.add(gauge);
+  // 김
+  const steam = new THREE.Mesh(new THREE.SphereGeometry(0.28, 8, 6), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.5 }));
+  steam.position.set(0, 1.1, -1.05);
+  g.add(steam);
+  g.add(blobShadow(2.2, 0.4));
+  g.userData = { steam };
+  return g;
+}
+
+export function makeBoiler() {
+  const g = new THREE.Group();
+  const tank = new THREE.Mesh(new THREE.CylinderGeometry(0.85, 0.95, 1.9, 12), lam('#8d6b4a'));
+  tank.position.y = 1.15;
+  g.add(tank);
+  const top = new THREE.Mesh(new THREE.SphereGeometry(0.85, 12, 8), lam('#a37d56'));
+  top.position.y = 2.05;
+  top.scale.set(1, 0.55, 1);
+  g.add(top);
+  for (const y of [0.7, 1.35, 1.9]) {
+    const hoop = new THREE.Mesh(new THREE.TorusGeometry(0.88, 0.06, 6, 14), lam('#5f442c'));
+    hoop.rotation.x = Math.PI / 2;
+    hoop.position.y = y;
+    g.add(hoop);
+  }
+  // 굴뚝
+  const stack = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 1.2, 8), lam('#6f7681'));
+  stack.position.set(0.5, 2.7, -0.2);
+  g.add(stack);
+  // 문 (불꽃)
+  const door = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.55, 0.06), new THREE.MeshBasicMaterial({ color: '#ffab4d' }));
+  door.position.set(0, 0.62, 0.92);
+  g.add(door);
+  // 석탄 통
+  const bin = new THREE.Mesh(new THREE.CylinderGeometry(0.42, 0.36, 0.6, 8), lam('#5a6673'));
+  bin.position.set(-1.4, 0.3, 0.4);
+  g.add(bin);
+  const light = new THREE.PointLight('#ffb060', 1.6, 11, 2);
+  light.position.set(0, 1.2, 1.1);
+  g.add(light);
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.5, 0.56), new THREE.MeshBasicMaterial({ map: signTexture('보일러', { bg: '#7a4a22' }), side: THREE.DoubleSide }));
+  sign.position.set(0, 1.5, 1.35);
+  g.add(sign);
+  g.add(blobShadow(1.9, 0.45));
+  g.userData = { light, door };
+  return g;
+}
+
+export function makeGenerator() {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.1, 1.5), lam('#4f6272'));
+  body.position.y = 0.85;
+  g.add(body);
+  const lid = new THREE.Mesh(new THREE.BoxGeometry(2.3, 0.14, 1.6), lam('#5f7484'));
+  lid.position.y = 1.45;
+  g.add(lid);
+  const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.22, 0.16, 1.52), new THREE.MeshBasicMaterial({ color: '#ffd34d' }));
+  stripe.position.y = 1.0;
+  g.add(stripe);
+  // 발전 코일
+  for (let i = 0; i < 3; i++) {
+    const coil = new THREE.Mesh(new THREE.TorusGeometry(0.3, 0.07, 6, 12), lam('#c8a24a'));
+    coil.position.set(-0.6 + i * 0.6, 1.62, 0);
+    coil.rotation.x = Math.PI / 2;
+    g.add(coil);
+  }
+  // 전선 기둥 + 전구
+  const pole = post(1.5, -0.5, 2.6, 0.07);
+  g.add(pole);
+  const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), new THREE.MeshBasicMaterial({ color: '#fff1b8' }));
+  bulb.position.set(1.5, 2.6, -0.5);
+  g.add(bulb);
+  const light = new THREE.PointLight('#ffe9a8', 2.2, 13, 2);
+  light.position.set(1.5, 2.5, -0.5);
+  g.add(light);
+  g.add(blobShadow(1.8, 0.45));
+  g.userData = { light, bulb };
+  return g;
+}
+
+export function makeRail() {
+  const g = new THREE.Group();
+  // 침목 + 레일 두 줄
+  for (let i = 0; i < 6; i++) {
+    const sleeper = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.12, 1.9), lam('#8a5c2d'));
+    sleeper.position.set(-1.55 + i * 0.62, 0.1, 0);
+    g.add(sleeper);
+  }
+  for (const z of [-0.62, 0.62]) {
+    const rail = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.16, 0.16), lam('#c6d3e0'));
+    rail.position.set(0, 0.24, z);
+    g.add(rail);
+    const shine = new THREE.Mesh(new THREE.BoxGeometry(3.6, 0.05, 0.06), new THREE.MeshBasicMaterial({ color: '#eef7ff' }));
+    shine.position.set(0, 0.33, z);
+    g.add(shine);
+  }
+  // 신호등
+  const pole = post(1.6, 1.2, 2.4, 0.07);
+  g.add(pole);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.5, 0.24), lam('#2f3a44'));
+  head.position.set(1.6, 2.4, 1.2);
+  g.add(head);
+  const lamp = new THREE.Mesh(new THREE.CircleGeometry(0.12, 10), new THREE.MeshBasicMaterial({ color: '#59f07a' }));
+  lamp.position.set(1.6, 2.5, 1.33);
+  g.add(lamp);
+  // 공구 상자
+  const box = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.34, 0.4), lam('#a1713a'));
+  box.position.set(-1.4, 0.28, 0.9);
+  g.add(box);
+  g.add(blobShadow(2.0, 0.4));
+  g.userData = { lamp };
+  return g;
+}
+
+export function makeFuelDepot() {
+  const g = new THREE.Group();
+  // 석탄 저장고
+  const bunker = new THREE.Mesh(new THREE.BoxGeometry(2.2, 1.2, 1.6), lam('#6b7280'));
+  bunker.position.set(-0.4, 0.75, 0);
+  g.add(bunker);
+  const open = new THREE.Mesh(new THREE.BoxGeometry(1.5, 0.5, 1.62), lam('#3a434e'));
+  open.position.set(-0.4, 1.2, 0);
+  g.add(open);
+  for (let i = 0; i < 6; i++) {
+    const c = new THREE.Mesh(new THREE.DodecahedronGeometry(rnd(0.13, 0.22), 0), lam(i % 2 ? '#333c46' : '#252c34'));
+    c.position.set(-0.4 + rnd(-0.6, 0.6), 1.3 + rnd(0, 0.2), rnd(-0.5, 0.5));
+    g.add(c);
+  }
+  // 급유 호스
+  const hose = new THREE.Mesh(new THREE.TorusGeometry(0.6, 0.1, 6, 14, Math.PI), lam('#2f3a44'));
+  hose.position.set(1.1, 0.7, 0.3);
+  hose.rotation.y = Math.PI / 2;
+  g.add(hose);
+  const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.12, 0.7, 6), lam('#c8a24a'));
+  nozzle.position.set(1.6, 1.05, 0.3);
+  nozzle.rotation.z = 0.4;
+  g.add(nozzle);
+  const sign = new THREE.Mesh(new THREE.PlaneGeometry(1.6, 0.6), new THREE.MeshBasicMaterial({ map: signTexture('열차 연료', { bg: '#a1531f' }), side: THREE.DoubleSide }));
+  sign.position.set(-0.4, 1.95, 0);
+  g.add(sign);
+  g.add(blobShadow(1.8, 0.45));
+  return g;
+}
+
+/** 석탄 광맥 (캐면 석탄) */
+export function makeCoalOre() {
+  const g = new THREE.Group();
+  const rock = new THREE.Mesh(new THREE.DodecahedronGeometry(0.86, 0), lam('#5b6674'));
+  rock.position.y = 0.55;
+  rock.scale.set(1, 0.8, 1);
+  rock.rotation.set(0.2, rnd(0, 6), 0.1);
+  g.add(rock);
+  const rock2 = new THREE.Mesh(new THREE.DodecahedronGeometry(0.5, 0), lam('#6d7887'));
+  rock2.position.set(0.62, 0.34, 0.28);
+  g.add(rock2);
+  for (let i = 0; i < 5; i++) {
+    const c = new THREE.Mesh(new THREE.DodecahedronGeometry(0.17, 0), new THREE.MeshBasicMaterial({ color: i % 2 ? '#20262e' : '#313a45' }));
+    c.position.set(rnd(-0.55, 0.65), rnd(0.5, 1.0), rnd(-0.5, 0.6));
+    g.add(c);
+  }
+  const cap = new THREE.Mesh(new THREE.DodecahedronGeometry(0.4, 0), lam('#f2f9ff'));
+  cap.position.set(-0.3, 1.0, -0.15);
+  cap.scale.set(1, 0.32, 1);
+  g.add(cap);
+  g.add(blobShadow(1.0, 0.5));
+  return g;
+}
+
+/** 늑대 */
+export function makeWolf() {
+  const g = new THREE.Group();
+  const fur = lam('#5c6470');
+  const dark = lam('#3f4650');
+  const body = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.44, 0.44), fur);
+  body.position.y = 0.56;
+  g.add(body);
+  const chest = new THREE.Mesh(new THREE.BoxGeometry(0.36, 0.4, 0.42), dark);
+  chest.position.set(0.42, 0.56, 0);
+  g.add(chest);
+  const head = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.34, 0.34), fur);
+  head.position.set(0.66, 0.76, 0);
+  g.add(head);
+  const snout = new THREE.Mesh(new THREE.BoxGeometry(0.22, 0.18, 0.2), dark);
+  snout.position.set(0.92, 0.68, 0);
+  g.add(snout);
+  for (const z of [-0.1, 0.1]) {
+    const ear = new THREE.Mesh(new THREE.ConeGeometry(0.08, 0.18, 4), dark);
+    ear.position.set(0.62, 0.98, z);
+    g.add(ear);
+    const eye = new THREE.Mesh(new THREE.SphereGeometry(0.035, 6, 5), new THREE.MeshBasicMaterial({ color: '#ffd34d' }));
+    eye.position.set(0.82, 0.82, z * 1.6);
+    g.add(eye);
+  }
+  const tail = new THREE.Mesh(new THREE.ConeGeometry(0.11, 0.7, 5), dark);
+  tail.position.set(-0.62, 0.62, 0);
+  tail.rotation.z = 0.7;
+  g.add(tail);
+  const legs = [];
+  for (const [x, z] of [[-0.32, -0.16], [-0.32, 0.16], [0.32, -0.16], [0.32, 0.16]]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.4, 0.13), dark);
+    leg.position.set(x, 0.2, z);
+    g.add(leg);
+    legs.push(leg);
+  }
+  g.add(blobShadow(0.8, 0.5));
+  g.userData = { legs, tail };
+  return g;
+}
+
+/** 쓰러진 조난자 (구조 이벤트) */
+export function makeRescue() {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.36, 0.5), lam('#d8552f'));
+  body.position.set(0, 0.2, 0);
+  g.add(body);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.19, 10, 8), lam('#f0c6a0'));
+  head.position.set(0.58, 0.28, 0);
+  g.add(head);
+  const hood = new THREE.Mesh(new THREE.SphereGeometry(0.21, 10, 8), lam('#f4fbff'));
+  hood.position.set(0.58, 0.3, 0);
+  hood.scale.set(1, 0.7, 1);
+  g.add(hood);
+  const legs = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.2, 0.4), lam('#2b4460'));
+  legs.position.set(-0.7, 0.14, 0);
+  g.add(legs);
+  // 신호 깃발
+  const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 1.9, 5), lam('#a9743d'));
+  pole.position.set(-0.5, 0.95, -0.5);
+  g.add(pole);
+  const flag = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.42), new THREE.MeshBasicMaterial({ color: '#ff5f52', side: THREE.DoubleSide }));
+  flag.position.set(-0.16, 1.72, -0.5);
+  g.add(flag);
+  const ring = new THREE.Mesh(new THREE.RingGeometry(1.0, 1.18, 30), new THREE.MeshBasicMaterial({ color: '#ff8f7a', transparent: true, opacity: 0.55, depthWrite: false }));
+  ring.rotation.x = -Math.PI / 2;
+  ring.position.y = 0.04;
+  g.add(ring);
+  g.add(blobShadow(1.0, 0.5));
+  g.userData = { flag, ring };
+  return g;
+}
+
+/** 낙하산이 달린 보급 상자 */
+export function makeSupplyDrop() {
+  const g = makeCrate();
+  const chute = new THREE.Group();
+  const canopy = new THREE.Mesh(new THREE.SphereGeometry(1.05, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2), new THREE.MeshLambertMaterial({ color: '#ffffff', side: THREE.DoubleSide }));
+  canopy.position.y = 2.5;
+  chute.add(canopy);
+  const stripe = new THREE.Mesh(new THREE.SphereGeometry(1.07, 12, 8, 0, Math.PI * 2, 0, Math.PI / 2.2), new THREE.MeshLambertMaterial({ color: '#ffcf4d', side: THREE.DoubleSide, transparent: true, opacity: 0.92 }));
+  stripe.position.y = 2.5;
+  chute.add(stripe);
+  for (const [x, z] of [[-0.5, -0.5], [0.5, -0.5], [-0.5, 0.5], [0.5, 0.5]]) {
+    const line = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.014, 1.9, 4), new THREE.MeshBasicMaterial({ color: '#dfe9f3' }));
+    line.position.set(x * 0.75, 1.6, z * 0.75);
+    line.rotation.z = x * 0.28;
+    line.rotation.x = -z * 0.28;
+    chute.add(line);
+  }
+  g.add(chute);
+  g.userData.chute = chute;
+  return g;
 }

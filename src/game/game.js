@@ -1,23 +1,32 @@
 import * as THREE from 'three';
 import { World } from './world.js';
-import { Pad, makeBuildingMesh, makeOre, makeCrate, makeBoar, Smoke } from './props.js';
+import { Scenery } from './scenery.js';
+import { Pad, makeBuildingMesh, makeOre, makeCoalOre, makeCrate, makeBoar, Smoke } from './props.js';
 import { makeCharacter, animateRig, makeCarryLog, makeTag } from './character.js';
 import {
-  BUILDINGS, UPGRADES, SELL, RES, STORM, WARMTH, START,
+  UPGRADES, SELL, RES, STORM, WARMTH, chapterDef, chapterBuildings, CHAPTERS, EVENTS,
 } from './defs.js';
-import { saveProgress, capFor } from './progress.js';
+import { saveProgress, capFor, mirrorActiveSlot } from './progress.js';
+import { goalList, goalSummary, isCleared, nextChapterId } from './chapters.js';
+import { Events } from './events.js';
 import { Sfx } from './audio.js';
 import { FloatTexts, Bursts, clamp, damp, rnd } from './util.js';
 
 const BOUNDS = { x1: -22.5, x2: 22.5, z1: -16.5, z2: 19.8 };
 const BASE_SPEED = 6.6;
 const CAM_MENU = { pos: new THREE.Vector3(9, 25, 29), look: new THREE.Vector3(0, 1.2, 5) };
+const PEER_COLORS = ['#2f83cf', '#4fc8ee', '#ffb347', '#e0699a'];
 
 export class Game {
-  constructor({ canvas, ui, progress }) {
+  constructor({ canvas, ui, progress, chapterId, role = 'solo', room = null, me = null }) {
     this.canvas = canvas;
     this.ui = ui;
     this.progress = progress;
+    this.role = role;          // 'solo' | 'host' | 'guest'
+    this.room = room;
+    this.me = me || { id: 'host', nick: progress.nickname || '나' };
+    this.chapterId = chapterId || progress.chapter || 1;
+    this.chapter = chapterDef(this.chapterId);
     this.sfx = new Sfx();
     this.sfx.setMuted(!!progress.muted);
 
@@ -28,8 +37,8 @@ export class Game {
     this.renderer.toneMapping = THREE.NoToneMapping;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color('#d9ecfb');
-    this.scene.fog = new THREE.Fog('#deedfa', 52, 118);
+    this.scene.background = new THREE.Color(this.chapter.sky);
+    this.scene.fog = new THREE.Fog(this.chapter.fog, 52, this.chapter.fogFar || 118);
 
     this.camera = new THREE.PerspectiveCamera(43, 1, 0.5, 260);
     this.camera.position.copy(CAM_MENU.pos);
@@ -44,74 +53,90 @@ export class Game {
     this.scene.add(new THREE.AmbientLight('#ffffff', 0.3));
 
     /* ── 상태 ───────────────────────────────────── */
-    this.res = { ...START.res, ...progress.res };
-    this.built = { ...progress.built };
-    this.levels = { furnace: progress.furnace, axe: progress.axe, bag: progress.bag, speed: progress.speed };
-    this.muted = !!progress.muted;
-    this.playTime = progress.playTime || 0;
+    const live = progress;
+    this.res = { ...this.chapter.start.res, ...(live.res || {}) };
+    this.built = { ...(live.built || {}) };
+    this.levels = {
+      furnace: live.levels?.furnace ?? live.furnace ?? 1,
+      axe: live.levels?.axe ?? live.axe ?? 0,
+      bag: live.levels?.bag ?? live.bag ?? 0,
+      speed: live.levels?.speed ?? live.speed ?? 0,
+    };
+    this.muted = !!live.muted;
+    this.playTime = live.playTime || 0;
 
-    this.player = { x: START.pos.x, z: START.pos.z, facing: 0, moving: 0 };
+    this.player = {
+      x: live.pos?.x ?? this.chapter.start.pos.x,
+      z: live.pos?.z ?? this.chapter.start.pos.z,
+      facing: 0, moving: 0,
+    };
     this.survivors = [];
-    this.fuel = this.built.furnace ? 55 : 0;
+    this.fuel = Number.isFinite(live.fuel) ? live.fuel : (this.built.furnace ? 55 : 0);
     this.warmth = WARMTH.max;
-    this.storm = { active: false, wave: progress.stormWave || 0, next: STORM.first, t: 0, warn: 0 };
+    this.storm = {
+      active: false, wave: live.stormWave || 0,
+      next: this.chapter.storm.first, t: 0, warn: 0, dur: 0,
+    };
+    this.stormsSurvived = 0;
     this.mode = 'menu';
+    this.phase = 'play';
     this.paused = false;
     this.time = 0;
     this.fps = 60;
     this._saveAt = 0;
     this._hudAt = 0;
-    this._toastAt = {};
+    this._netAt = 0;
+    this._inAt = 0;
     this.ready = false;
+    this.cleared = false;
+    this.remotes = new Map();
+    this.remoteOrder = [];
 
     /* ── 월드 ───────────────────────────────────── */
     this.world = new World(this.scene, this.camera);
+    this.scenery = new Scenery(this.scene);
+    this.scenery.apply(this.chapterId);
     this.texts = new FloatTexts(this.scene, 18);
     this.bursts = new Bursts(this.scene, 70);
     this.smoke = new Smoke(this.scene, 12);
     this.flyers = new Flyers(this.scene, 30);
+    this.events = new Events(this);
 
     this.rig = makeCharacter({ kind: 'hero' });
     this.rig.group.scale.setScalar(1.25);
     this.rig.group.position.set(this.player.x, 0, this.player.z);
     this.scene.add(this.rig.group);
+    this.myTag = makeTag(this.me.nick || '나');
+    this.myTag.position.y = 2.5;
+    this.myTag.visible = this.role !== 'solo';
+    this.rig.group.add(this.myTag);
 
     /* ── 건설 존 ────────────────────────────────── */
-    this.pads = BUILDINGS.map((def) => {
+    this.pads = chapterBuildings(this.chapterId).map((def) => {
       const pad = new Pad(def);
       pad.group.position.set(def.pad.x, 0, def.pad.z);
       this.scene.add(pad.group);
       const entry = {
         def, pad, built: !!this.built[def.id], mesh: null, anim: 0,
-        paid: { ...(progress.pads?.[def.id] || {}) },
+        paid: { ...(live.pads?.[def.id] || {}) },
       };
       pad.built = entry.built;
       return entry;
     });
-    // 이미 지어진 건물 복원
-    for (const e of this.pads) {
-      if (e.built) this.restoreBuilding(e);
-    }
-    // 지어진 텐트 → 동료 소환
+    for (const e of this.pads) if (e.built) this.restoreBuilding(e);
     if (this.built.tent) this.spawnSurvivors();
-
 
     /* ── 채집 대상 ──────────────────────────────── */
     this.ores = [];
+    this.coals = [];
     this.crates = [];
     this.boars = [];
-    this.addOre(15.4, 0.6);
-    this.addOre(-15.9, 12.2);
-    this.addOre(17.6, 7.9);
-    this.addOre(-19.2, -6.2);
+    for (const [x, z] of this.chapter.nodes.ore) this.addOre(x, z);
+    for (const [x, z] of this.chapter.nodes.crate) this.addCrate(x, z);
+    for (const [x, z] of this.chapter.nodes.boar) this.addBoar(x, z);
+    for (const [x, z] of this.chapter.nodes.coal) this.addCoal(x, z);
     if (this.built.mine) this.revealMineOre();
-    this.addCrate(2.9, -2.2);
-    this.addCrate(-6.9, -3.1);
-    this.addCrate(17.9, 3.4);
-    this.addCrate(-16.6, 7.4);
-    this.addBoar(-4.5, -10.5);
-    this.addBoar(9, -11.5);
-    this.addBoar(15, -8);
+    if (this.built.drill) this.revealCoal();
     if (this.built.hunt) this.addHuntBoars();
 
     /* ── 입력 ───────────────────────────────────── */
@@ -124,6 +149,9 @@ export class Game {
     this.onResize = this.onResize.bind(this);
     window.addEventListener('resize', this.onResize);
     this.onResize();
+
+    /* ── 네트워크 ───────────────────────────────── */
+    if (room) this.bindRoom(room);
 
     this._last = performance.now();
     this.loop = this.loop.bind(this);
@@ -178,6 +206,7 @@ export class Game {
     this.mode = 'play';
     this.sfx.ensure();
     this.ui.hud(this.snapshot());
+    this.ui.goals?.(this.goalState());
   }
 
   setPaused(v) { this.paused = !!v; }
@@ -194,6 +223,7 @@ export class Game {
   cap() { return capFor(this.levels.bag); }
 
   addRes(kind, amount, opts = {}) {
+    if (!RES[kind]) return 0;
     const cap = this.cap();
     const before = this.res[kind] || 0;
     this.res[kind] = Math.min(cap, before + amount);
@@ -204,7 +234,7 @@ export class Game {
       }
       this.ui.hud(this.snapshot());
       this.dirty = true;
-    } else if (!opts.quiet) {
+    } else if (!opts.quiet && this.role !== 'guest') {
       this.toast('가방이 가득 찼습니다 · 작업대에서 가방을 넓히세요', 'warn');
     }
     return got;
@@ -218,9 +248,7 @@ export class Game {
     return true;
   }
 
-  toast(text, tone = '') {
-    this.ui.toast(text, tone);
-  }
+  toast(text, tone = '') { this.ui.toast(text, tone); }
 
   /* ── 건물 복원 ───────────────────────────────── */
   restoreBuilding(entry) {
@@ -239,6 +267,11 @@ export class Game {
     return n;
   }
 
+  furnacePad() {
+    const e = this.pads.find((p) => p.def.id === 'furnace') || this.pads[0];
+    return { x: e.def.pad.x, z: e.def.pad.z, entry: e };
+  }
+
   openPadAt(x, z) {
     for (const e of this.pads) {
       const p = e.def.pad;
@@ -253,6 +286,13 @@ export class Game {
     g.position.set(x, 0, z);
     this.scene.add(g);
     this.ores.push({ type: 'ore', group: g, x, z, hp: 3, maxHp: 3, alive: true, respawn: 0 });
+  }
+
+  addCoal(x, z) {
+    const g = makeCoalOre();
+    g.position.set(x, 0, z);
+    this.scene.add(g);
+    this.coals.push({ type: 'coal', group: g, x, z, hp: 3, maxHp: 3, alive: true, respawn: 0 });
   }
 
   addCrate(x, z) {
@@ -285,9 +325,17 @@ export class Game {
     this.addOre(8.7, 18.2);
   }
 
+  revealCoal() {
+    if (this.coals.length > 6) return;
+    this.addCoal(11.6, 16.6);
+    this.addCoal(13.8, 15.2);
+    this.addCoal(9.4, 18.6);
+  }
+
   /* ── 동료 ───────────────────────────────────── */
-  spawnSurvivors() {
+  spawnSurvivors(displayOnly = false) {
     if (this.survivors.length) return;
+    if (this.role === 'guest' && !displayOnly) return;
     for (let i = 0; i < 2; i++) {
       const rig = makeCharacter({ kind: 'friend' });
       rig.group.scale.setScalar(1.05);
@@ -298,7 +346,8 @@ export class Game {
       rig.group.add(tag);
       this.survivors.push({
         rig, x: rig.group.position.x, z: rig.group.position.z, side: i ? 1 : -1,
-        state: 'seek', node: null, chop: -1, t: rnd(0, 2), carry: false, wait: 0.5 + i * 0.6,
+        state: displayOnly ? 'idle' : 'seek', node: null, chop: -1, t: rnd(0, 2), carry: false,
+        wait: displayOnly ? 0 : 0.5 + i * 0.6,
       });
     }
   }
@@ -320,10 +369,15 @@ export class Game {
         this.updateMenu(dt);
       }
       this.world.update(dt, this.time, this.storm.active);
+      this.scenery.update(dt, this.time);
       this.texts.update(dt);
       this.bursts.update(dt, this.camera);
       this.smoke.update(dt);
       this.flyers.update(dt);
+      this.updateRemotes(dt);
+      if (this.cleared && this.chapterId === 3) {
+        if (this.scenery.depart(dt)) this.ui.endingDone?.();
+      }
     }
     this.updateCamera(dt);
     this.renderer.render(this.scene, this.camera);
@@ -337,18 +391,120 @@ export class Game {
     const cx = 0, cz = 6;
     this.camera.position.lerp(new THREE.Vector3(cx + Math.sin(a) * r, 24, cz + Math.cos(a) * r), Math.min(1, dt * 0.6));
     this.camera.lookAt(new THREE.Vector3(0, 1.4, 5));
-    // 화로 불꽃
-    const furnace = this.pads[0];
-    if (furnace.mesh) this.animateFire(furnace.mesh, dt);
+    const furnace = this.pads.find((p) => p.def.id === 'furnace') || this.pads[0];
+    if (furnace?.mesh) this.animateFire(furnace.mesh, dt);
     for (const b of this.boars) this.moveBoar(b, dt, false);
     animateRig(this.rig, dt, { moveAmt: 0, t, chop: -1 });
   }
 
   updatePlay(dt) {
+    if (this.role === 'guest') this.updateGuest(dt);
+    else this.updateSim(dt);
+  }
+
+  /* ── 혼자/방장: 게임 전체를 굴립니다 ─────────── */
+  updateSim(dt) {
     const t = this.time;
     const P = this.player;
 
-    /* 이동 */
+    this.movePlayer(dt);
+    this.updateWarmth(dt);
+    this.updateStorm(dt);
+    this.updateFuel(dt);
+    this.updatePads(dt, this.openPadAt(P.x, P.z));
+    this.updateHarvest(dt, this.openPadAt(P.x, P.z));
+    this.updateSurvivors(dt);
+    this.updateNodes(dt);
+    this.events.update(dt);
+    this.updateBuildings(dt);
+
+    animateRig(this.rig, dt, {
+      moveAmt: P.moving, t,
+      chop: this.harvest ? this.harvest.swing : -1,
+    });
+
+    this.checkGoals();
+
+    this._saveAt += dt;
+    if (this._saveAt > 2.4) { this._saveAt = 0; this.save(); }
+
+    this._hudAt += dt;
+    if (this._hudAt > 0.12) {
+      this._hudAt = 0;
+      this.ui.hud(this.snapshot());
+    }
+
+    if (this.role === 'host' && this.room) {
+      this._netAt += dt;
+      if (this._netAt > 0.1) { this._netAt = 0; this.room.sendState(this.netState()); }
+    }
+  }
+
+  /* ── 참가자: 내 캐릭터만 움직이고, 나머지는 방장 상태를 따릅니다 ── */
+  updateGuest(dt) {
+    const t = this.time;
+    const P = this.player;
+    this.movePlayer(dt);
+    this.updateWarmth(dt);
+    this.updateStormVisual(dt);
+    this.updateNodes(dt);
+    this.updateBuildings(dt);
+
+    // 채집: 방장에게 요청
+    const padHere = this.openPadAt(P.x, P.z);
+    const showPad = padHere && !padHere.built ? padHere : null;
+    this.ui.pad(showPad ? { id: showPad.def.id, name: showPad.def.name, cost: showPad.def.cost, paid: showPad.paid } : null);
+    this.padInside = showPad;
+    const target = padHere && !padHere.built ? null : this.findTarget();
+    if (target) {
+      if (!this.harvest || this.harvest.node !== target.node) {
+        const interval = target.kind === 'tree'
+          ? 0.85 / (1 + 0.35 * this.levels.axe)
+          : target.kind === 'ore' || target.kind === 'coal' ? 1.25 : target.kind === 'boar' ? 1.15 : 0.9;
+        this.harvest = { node: target.node, kind: target.kind, t: 0, swing: 0, interval, idx: target.idx };
+      }
+      const h = this.harvest;
+      h.t += dt;
+      h.swing = clamp(h.t / h.interval, 0, 1);
+      if (h.t >= h.interval) {
+        h.t = 0; h.swing = 0;
+        this.room?.sendAct({ k: 'hit', t: h.kind, i: h.idx });
+        this.sfx.chop?.();
+      }
+    } else {
+      this.harvest = null;
+    }
+
+    // 건설 존 위에 서면 자원 넣기 요청
+    if (padHere && !padHere.built) {
+      this.padTimer = (this.padTimer || 0) + dt;
+      if (this.padTimer > 0.34) { this.padTimer = 0; this.room?.sendAct({ k: 'put', pad: padHere.def.id }); }
+    }
+    // 화로에 장작 넣기
+    const f = this.furnacePad();
+    if (f.entry.built && Math.hypot(P.x - f.x, P.z - f.z) < 2.3 && this.fuel < 92) {
+      this.feedTimer = (this.feedTimer || 0) + dt;
+      if (this.feedTimer > 1.2) { this.feedTimer = 0; this.room?.sendAct({ k: 'feed' }); }
+    }
+    // 위치 보내기
+    this._inAt += dt;
+    if (this._inAt > 0.12) {
+      this._inAt = 0;
+      this.room?.sendInput({ x: +P.x.toFixed(2), z: +P.z.toFixed(2), f: +P.facing.toFixed(2), mv: +P.moving.toFixed(2) });
+    }
+
+    animateRig(this.rig, dt, { moveAmt: P.moving, t, chop: this.harvest ? this.harvest.swing : -1 });
+
+    this._hudAt += dt;
+    if (this._hudAt > 0.12) {
+      this._hudAt = 0;
+      this.ui.hud(this.snapshot());
+    }
+  }
+
+  /* ── 이동 ───────────────────────────────────── */
+  movePlayer(dt) {
+    const P = this.player;
     let ix = (this.keys.right ? 1 : 0) - (this.keys.left ? 1 : 0) + this.joy.x;
     let iz = (this.keys.down ? 1 : 0) - (this.keys.up ? 1 : 0) + this.joy.y;
     let mag = Math.hypot(ix, iz);
@@ -369,117 +525,101 @@ export class Game {
     }
     this.rig.group.position.set(P.x, 0, P.z);
     this.rig.group.rotation.y = P.facing;
+  }
 
-    /* 체온 */
-    const furnaceEntry = this.pads[0];
-    const fx = furnaceEntry.def.pad.x, fz = furnaceEntry.def.pad.z;
-    const distF = Math.hypot(P.x - fx, P.z - fz);
-    const heatR = 4.4 + this.levels.furnace * 1.15 + Math.min(1.2, this.fuel / 90);
-    const nearFire = furnaceEntry.built && distF < heatR;
-    const drain = this.storm.active ? WARMTH.stormDrain : WARMTH.drain;
+  /* ── 체온 ───────────────────────────────────── */
+  heatRadius() {
+    const furnace = this.furnacePad().entry;
+    if (!furnace.built || this.events.furnaceBroken) return 0;
+    const boiler = this.built.boiler ? 1.5 : 0;
+    return 4.4 + this.levels.furnace * 1.15 + Math.min(1.2, this.fuel / 90) + boiler;
+  }
+
+  updateWarmth(dt) {
+    const P = this.player;
+    const f = this.furnacePad();
+    const distF = Math.hypot(P.x - f.x, P.z - f.z);
+    const heatR = this.heatRadius();
+    const nearFire = heatR > 0 && distF < heatR;
+    const drainBase = this.storm.active ? WARMTH.stormDrain : WARMTH.drain;
+    const drain = drainBase * (this.storm.drainScale || 1);
     if (nearFire) {
       this.warmth = Math.min(WARMTH.max, this.warmth + WARMTH.regen * dt * (1 + this.fuel / 160));
     } else {
-      const shield = this.built.gate ? 0.68 : 1;
+      let shield = this.built.gate ? 0.68 : 1;
+      if (this.built.pipe) shield *= 0.78;
+      if (this.events.furnaceBroken) shield *= 1.15;
       this.warmth = Math.max(0, this.warmth - drain * dt * shield * (1 - this.levels.furnace * 0.04));
     }
-
-    /* 눈보라 */
-    this.updateStorm(dt);
-
-    /* 화로 연료 */
-    const padHere = this.openPadAt(P.x, P.z);
-    if (furnaceEntry.built) {
-      this.fuel = Math.max(0, this.fuel - (0.45 + (this.storm.active ? 1.15 : 0)) * dt);
-      if (padHere === furnaceEntry && this.fuel < 92) {
-        this.feedTimer = (this.feedTimer || 0) + dt;
-        if (this.feedTimer > 1.1 && this.res.wood > 0) {
-          this.feedTimer = 0;
-          if (this.pay('wood', 1)) {
-            this.fuel = Math.min(100, this.fuel + 9);
-            this.texts.show('+연료', new THREE.Vector3(fx, 3.2, fz), '#ffd479', 2.6);
-            this.sfx.tick();
-          }
-        }
+    // 보일러 앞에서는 조금 더 따뜻합니다
+    if (this.built.boiler) {
+      const b = this.pads.find((p) => p.def.id === 'boiler');
+      if (b && Math.hypot(P.x - b.def.pad.x, P.z - b.def.pad.z) < 3.4) {
+        this.warmth = Math.min(WARMTH.max, this.warmth + WARMTH.regen * 0.5 * dt);
       }
-    }
-
-    /* 기지 건설 존 */
-    this.updatePads(dt, padHere);
-
-    /* 채집 */
-    this.updateHarvest(dt, padHere);
-
-    /* 동료 */
-    this.updateSurvivors(dt);
-
-    /* 사냥감 */
-    for (const b of this.boars) this.moveBoar(b, dt, true);
-    for (const o of this.ores) {
-      if (!o.alive) {
-        o.respawn -= dt;
-        if (o.respawn <= 0) { o.alive = true; o.hp = o.maxHp; o.group.visible = true; }
-      }
-    }
-    for (const c of this.crates) {
-      if (!c.alive) {
-        c.respawn -= dt;
-        if (c.respawn <= 0) { c.alive = true; c.group.visible = true; }
-      }
-    }
-
-    /* 건물 애니메이션 */
-    for (const e of this.pads) {
-      if (e.anim > 0) {
-        e.anim = Math.max(0, e.anim - dt);
-        const k = 1 - e.anim / 0.7;
-        const s = k < 1 ? 0.2 + 0.8 * easeBack(k) : 1;
-        e.mesh.scale.set(1, Math.max(0.02, s), 1);
-        e.mesh.position.y = (1 - s) * -0.4;
-        if (e.anim === 0) { e.mesh.scale.set(1, 1, 1); e.mesh.position.y = 0; }
-      }
-      if (e.def.id === 'furnace' && e.mesh) this.animateFire(e.mesh, dt);
-      if (e.def.id === 'tent' && e.mesh && Math.random() < dt * 0.6) {
-        this.bursts.spawn(new THREE.Vector3(e.def.pad.x + 0.75, 2.4, e.def.pad.z + 0.55), {
-          count: 1, color: '#f0f7ff', size: 0.3, spread: 0.4, up: 1.2, life: 1.1,
-        });
-      }
-    }
-
-    /* 화로 연기 */
-    if (furnaceEntry.built && Math.random() < dt * 6) {
-      this.smoke.emit(new THREE.Vector3(fx + rnd(-0.2, 0.2), 2.5 + this.levels.furnace * 0.3, fz + rnd(-0.2, 0.2)));
-    }
-
-    /* 난로 빛 흔들림 */
-    this.scene.fog.color.set(this.storm.active ? '#c9dcee' : '#deedfa');
-
-    animateRig(this.rig, dt, {
-      moveAmt: P.moving, t,
-      chop: this.harvest ? this.harvest.swing : -1,
-    });
-
-    /* 저장 */
-    this._saveAt += dt;
-    if (this._saveAt > 2.4) { this._saveAt = 0; this.save(); }
-
-    /* HUD */
-    this._hudAt += dt;
-    if (this._hudAt > 0.12) {
-      this._hudAt = 0;
-      this.ui.hud(this.snapshot());
     }
   }
 
-  animateFire(mesh, dt) {
-    const u = mesh.userData;
-    if (!u || !u.fire) return;
-    const f = 0.86 + Math.sin(this.time * 11) * 0.1 + Math.sin(this.time * 27) * 0.05;
-    const tall = (u.level || 1) >= 3 ? 1.35 : 1;
-    u.fire.scale.set(f * (tall > 1 ? 1.06 : 1), (0.9 + Math.sin(this.time * 9) * 0.12) * tall, f * (tall > 1 ? 1.06 : 1));
-    u.fireCore.scale.set(0.9 + Math.sin(this.time * 15) * 0.08, f * tall, 0.9);
-    if (u.light) u.light.intensity = 2.1 + Math.sin(this.time * 13) * 0.5 + (this.storm.active ? 1.2 : 0);
-    if (u.flag) u.flag.rotation.y = Math.sin(this.time * 2.2) * 0.25;
+  updateFuel(dt) {
+    const furn = this.furnacePad().entry;
+    if (!furn.built) return;
+    const eff = this.built.boiler ? 0.7 : 1;
+    const broken = this.events.furnaceBroken ? 0 : 1;
+    this.fuel = Math.max(0, this.fuel - (0.45 + (this.storm.active ? 1.15 : 0)) * eff * broken * dt);
+  }
+
+  updateStormVisual(dt) {
+    // 참가자는 방장이 보낸 눈보라 상태만 그립니다
+    const S = this.storm;
+    S.t = Math.max(0, (S.t || 0) - dt);
+    this.ui.storm?.(this.stormState());
+    document.body.classList.toggle('storm', S.active);
+  }
+
+  updateStorm(dt) {
+    const S = this.storm;
+    const cfg = this.chapter.storm;
+    if (!S.active) {
+      S.next -= dt;
+      if (S.next <= 14 && S.warn <= 0) { S.warn = 1; this.toast('눈보라가 다가오고 있습니다', 'warn'); }
+      if (S.next <= 0) {
+        S.active = true;
+        S.wave += 1;
+        S.t = Math.min(52, cfg.base + cfg.perWave * (S.wave - 1));
+        S.dur = S.t;
+        S.drainScale = cfg.drain;
+        this.sfx.storm(true);
+        this.ui.storm?.(this.stormState());
+        this.toast(`눈보라 ${S.wave}차 · 화로 곁을 지키세요!`, 'warn');
+        this.bursts.spawn(new THREE.Vector3(this.player.x, 1.6, this.player.z), {
+          count: 18, color: '#ffffff', size: 0.5, spread: 4, up: 4, life: 0.9,
+        });
+        this.events.onStormStart?.();
+      }
+    } else {
+      S.t -= dt;
+      if (S.t <= 0) {
+        S.active = false;
+        S.warn = 0;
+        S.next = cfg.gap;
+        this.sfx.storm(false);
+        this.ui.storm?.(this.stormState());
+        this.toast('눈보라가 지나갔습니다', 'good');
+        this.stormsSurvived += 1;
+        this.progress.stormWave = S.wave;
+      }
+    }
+    this.ui.storm?.(this.stormState());
+  }
+
+  stormState() {
+    return {
+      active: this.storm.active,
+      wave: this.storm.wave,
+      sec: this.storm.active ? Math.ceil(this.storm.t) : Math.ceil(Math.max(0, this.storm.next)),
+      dur: this.storm.dur || this.chapter.storm.base,
+      warn: this.storm.next <= 14 && !this.storm.active,
+    };
   }
 
   /* ── 건설 존 처리 ───────────────────────────── */
@@ -489,7 +629,7 @@ export class Game {
       const inside = padHere === e && !e.built;
       if (inside) shown = e;
       e.pad.update(dt, this.time, e.paid, inside);
-      if (inside && e.anim === 0) this.contribute(e, dt);
+      if (inside && e.anim === 0 && this.role !== 'guest') this.contribute(e, dt);
     }
     this.padInside = shown;
     this.ui.pad(shown ? {
@@ -497,7 +637,7 @@ export class Game {
     } : null);
   }
 
-  contribute(e, dt) {
+  contribute(e, dt, by = 'me') {
     const cost = e.def.cost;
     e.padTimer = (e.padTimer || 0) + dt;
     if (e.padTimer < 0.16) return;
@@ -507,7 +647,6 @@ export class Game {
     const done = keys.every((k) => (e.paid[k] || 0) >= cost[k]);
     if (done) { this.finishPad(e); return; }
 
-    // 넣을 수 있는 자원 하나 (부족한 것 우선)
     const key = keys.find((k) => (e.paid[k] || 0) < cost[k] && this.res[k] > 0);
     if (!key) {
       const missing = keys.filter((k) => (e.paid[k] || 0) < cost[k]);
@@ -526,8 +665,10 @@ export class Game {
     this.progress.pads[e.def.id] = e.paid;
     this.dirty = true;
     this.sfx.tick();
+    const from = by === 'me' ? new THREE.Vector3(this.player.x, 1.1, this.player.z)
+      : (this.remotes.get(by) ? new THREE.Vector3(this.remotes.get(by).x, 1.1, this.remotes.get(by).z) : new THREE.Vector3(this.player.x, 1.1, this.player.z));
     this.flyers.spawn(
-      new THREE.Vector3(this.player.x, 1.1, this.player.z),
+      from,
       new THREE.Vector3(e.def.pad.x + rnd(-0.4, 0.4), 0.75, e.def.pad.z + rnd(-0.4, 0.4)),
       RES[key].color,
     );
@@ -557,7 +698,6 @@ export class Game {
     this.toast(`${e.def.name} 완성! 기지 Lv.${this.baseLevel()}`, 'good');
     this.texts.show(`${e.def.name} 완성!`, new THREE.Vector3(e.def.pad.x, 3.3, e.def.pad.z), '#8ef7c0', 2.7);
 
-    // 건물이 선 자리에서 살짝 물러나기
     const pd = e.def.pad;
     let ang = Math.atan2(this.player.x - pd.x, this.player.z - pd.z);
     if (Math.hypot(this.player.x - pd.x, this.player.z - pd.z) < 0.4) ang = 0;
@@ -569,98 +709,118 @@ export class Game {
     if (id === 'tent') this.spawnSurvivors();
     if (id === 'hunt') this.addHuntBoars();
     if (id === 'mine') this.revealMineOre();
+    if (id === 'drill') this.revealCoal();
 
     this.save();
     this.ui.hud(this.snapshot());
+    this.ui.goals?.(this.goalState());
   }
 
   /* ── 채집 ───────────────────────────────────── */
   findTarget() {
     const P = this.player;
     let best = null, bestD = 99;
-    const consider = (node, range, kind) => {
+    const consider = (node, range, kind, idx) => {
       if (!node.alive) return;
       const d = Math.hypot(P.x - node.x, P.z - node.z);
-      if (d < range && d < bestD) { bestD = d; best = { node, kind, dist: d }; }
+      if (d < range && d < bestD) { bestD = d; best = { node, kind, dist: d, idx }; }
     };
-    for (const b of this.boars) consider(b, 2.15, 'boar');
-    for (const c of this.crates) consider(c, 2.2, 'crate');
-    for (const o of this.ores) consider(o, 2.45, 'ore');
+    this.boars.forEach((b, i) => consider(b, 2.15, 'boar', i));
+    this.crates.forEach((c, i) => consider(c, 2.2, 'crate', i));
+    this.ores.forEach((o, i) => consider(o, 2.45, 'ore', i));
+    this.coals.forEach((c, i) => consider(c, 2.45, 'coal', i));
     if (this.world.chopTrees) {
-      for (const tr of this.world.chopTrees) {
+      this.world.chopTrees.forEach((tr, i) => {
         const d = Math.hypot(P.x - tr.x, P.z - tr.z);
-        if (tr.alive && d < 2.75 + tr.size * 0.2 && d < bestD) { bestD = d; best = { node: tr, kind: 'tree', dist: d }; }
-      }
+        if (tr.alive && d < 2.75 + tr.size * 0.2 && d < bestD) { bestD = d; best = { node: tr, kind: 'tree', dist: d, idx: i }; }
+      });
     }
     return best;
   }
 
   updateHarvest(dt, padHere) {
-    // 건설 존 위에 서 있으면 건설이 우선
-    if (padHere && !padHere.built) {
-      this.harvest = null;
-      return;
-    }
+    if (padHere && !padHere.built) { this.harvest = null; return; }
     const target = this.findTarget();
     if (!target) { this.harvest = null; return; }
-
     if (!this.harvest || this.harvest.node !== target.node) {
       const interval = target.kind === 'tree'
         ? 0.85 / (1 + 0.35 * this.levels.axe)
-        : target.kind === 'ore' ? 1.25 : target.kind === 'boar' ? 1.15 : 0.9;
-      this.harvest = { node: target.node, kind: target.kind, t: 0, swing: 0, interval };
+        : target.kind === 'ore' || target.kind === 'coal' ? 1.25 : target.kind === 'boar' ? 1.15 : 0.9;
+      this.harvest = { node: target.node, kind: target.kind, t: 0, swing: 0, interval, idx: target.idx };
     }
     const h = this.harvest;
     h.t += dt;
     h.swing = clamp(h.t / h.interval, 0, 1);
-
     if (h.t >= h.interval) {
-      h.t = 0;
-      h.swing = 0;
+      h.t = 0; h.swing = 0;
       this.hitNode(h);
     }
   }
 
-  hitNode(h) {
+  hitNode(h, by = 'me') {
     const n = h.node;
-    const pos = new THREE.Vector3(n.x, n.kind === 'boar' ? 1.1 : 1.4, n.z);
+    const pos = new THREE.Vector3(n.x, h.kind === 'boar' ? 1.1 : 1.4, n.z);
+    const actor = by === 'me' ? new THREE.Vector3(this.player.x, 2.35, this.player.z)
+      : (this.remotes.get(by) ? new THREE.Vector3(this.remotes.get(by).x, 2.35, this.remotes.get(by).z) : pos.clone());
     if (h.kind === 'tree') {
       this.sfx.chop();
       this.world.hitTree(n);
       n.hp -= 1;
-      this.addRes('wood', 1, { color: '#ffe0b0' });
+      this.addRes('wood', 1, { color: '#ffe0b0', text: by === 'me' });
       this.bursts.spawn(pos, { count: 6, color: '#e6d3b8', size: 0.26, spread: 1.4, up: 2.4, life: 0.5 });
       if (n.hp <= 0) {
         n.alive = false;
         n.respawn = 24;
         n.group.visible = false;
         this.bursts.spawn(new THREE.Vector3(n.x, 1.0, n.z), { count: 16, color: '#ffffff', size: 0.45, spread: 2.6, up: 4, life: 0.8 });
-        this.toast('나무를 베었습니다 · 24초 뒤 다시 자랍니다');
+        if (by === 'me') this.toast('나무를 베었습니다 · 24초 뒤 다시 자랍니다');
       }
     } else if (h.kind === 'ore') {
       this.sfx.mine();
       n.hp -= 1;
-      this.addRes('gold', 1, { color: '#ffe680' });
+      this.addRes('gold', 1, { color: '#ffe680', text: by === 'me' });
       this.bursts.spawn(pos, { count: 6, color: '#f7d24a', size: 0.22, spread: 1.6, up: 2.6, life: 0.5 });
-      if (n.hp <= 0) {
-        n.alive = false; n.respawn = 30; n.group.visible = false;
-      }
+      if (n.hp <= 0) { n.alive = false; n.respawn = 30; n.group.visible = false; }
+    } else if (h.kind === 'coal') {
+      this.sfx.mine();
+      n.hp -= 1;
+      this.addRes('coal', 1, { color: '#c9d3de', text: by === 'me' });
+      this.bursts.spawn(pos, { count: 6, color: '#3c4552', size: 0.22, spread: 1.6, up: 2.6, life: 0.5 });
+      if (n.hp <= 0) { n.alive = false; n.respawn = 34; n.group.visible = false; }
     } else if (h.kind === 'crate') {
       this.sfx.coin();
       n.alive = false; n.respawn = 40; n.group.visible = false;
       this.addRes('meat', 2, { text: false });
-      this.addRes('cash', 8);
+      this.addRes('cash', 8, { text: by === 'me' });
       this.bursts.spawn(pos, { count: 12, color: '#ffe08a', size: 0.3, spread: 2, up: 3.4, life: 0.7 });
-      this.toast('보급 상자를 열었습니다 · 고기 2, 현금 8');
+      if (by === 'me') this.toast('보급 상자를 열었습니다 · 고기 2, 현금 8');
     } else if (h.kind === 'boar') {
       this.sfx.hunt();
       n.hp -= 1;
       n.group.position.x += rnd(-0.3, 0.3);
       if (n.hp <= 0) {
         n.alive = false; n.respawn = 26; n.group.visible = false;
-        this.addRes('meat', 2, { color: '#ffc2c8' });
+        this.addRes('meat', 2, { color: '#ffc2c8', text: by === 'me' });
         this.bursts.spawn(pos, { count: 14, color: '#ffffff', size: 0.4, spread: 2.2, up: 3.6, life: 0.7 });
-        this.toast('멧돼지를 사냥했습니다 · 고기 2');
+        if (by === 'me') this.toast('멧돼지를 사냥했습니다 · 고기 2');
+      }
+    }
+  }
+
+  updateNodes(dt) {
+    if (this.role !== 'guest') for (const b of this.boars) this.moveBoar(b, dt, true);
+    for (const list of [this.ores, this.coals]) {
+      for (const o of list) {
+        if (!o.alive && this.role !== 'guest') {
+          o.respawn -= dt;
+          if (o.respawn <= 0) { o.alive = true; o.hp = o.maxHp; o.group.visible = true; }
+        }
+      }
+    }
+    for (const c of this.crates) {
+      if (!c.alive && this.role !== 'guest') {
+        c.respawn -= dt;
+        if (c.respawn <= 0) { c.alive = true; c.group.visible = true; }
       }
     }
   }
@@ -672,7 +832,6 @@ export class Game {
     const distP = live ? Math.hypot(P.x - b.x, P.z - b.z) : 99;
     let tx, tz, spd;
     if (distP < 4.6) {
-      // 도망
       const a = Math.atan2(b.x - P.x, b.z - P.z);
       tx = b.x + Math.sin(a) * 2;
       tz = b.z + Math.cos(a) * 2;
@@ -699,9 +858,55 @@ export class Game {
     }
   }
 
+  /* ── 건물 애니메이션 ───────────────────────── */
+  updateBuildings(dt) {
+    const furnaceEntry = this.furnacePad().entry;
+    const fx = furnaceEntry.def.pad.x, fz = furnaceEntry.def.pad.z;
+    for (const e of this.pads) {
+      if (e.anim > 0) {
+        e.anim = Math.max(0, e.anim - dt);
+        const k = 1 - e.anim / 0.7;
+        const s = k < 1 ? 0.2 + 0.8 * easeBack(k) : 1;
+        e.mesh.scale.set(1, Math.max(0.02, s), 1);
+        e.mesh.position.y = (1 - s) * -0.4;
+        if (e.anim === 0) { e.mesh.scale.set(1, 1, 1); e.mesh.position.y = 0; }
+      }
+      if (e.def.id === 'furnace' && e.mesh) {
+        this.animateFire(e.mesh, dt);
+        if (e.mesh.userData.fire) {
+          const broken = this.events.furnaceBroken;
+          e.mesh.userData.fire.visible = !broken;
+          e.mesh.userData.fireCore.visible = !broken;
+          if (e.mesh.userData.light) e.mesh.userData.light.intensity = broken ? 0.2 : 2.1 + Math.sin(this.time * 13) * 0.5;
+        }
+      }
+      if (e.def.id === 'tent' && e.mesh && Math.random() < dt * 0.6) {
+        this.bursts.spawn(new THREE.Vector3(e.def.pad.x + 0.75, 2.4, e.def.pad.z + 0.55), {
+          count: 1, color: '#f0f7ff', size: 0.3, spread: 0.4, up: 1.2, life: 1.1,
+        });
+      }
+    }
+    if (furnaceEntry.built && Math.random() < dt * 6) {
+      this.smoke.emit(new THREE.Vector3(fx + rnd(-0.2, 0.2), 2.5 + this.levels.furnace * 0.3, fz + rnd(-0.2, 0.2)));
+    }
+    this.scene.fog.color.set(this.storm.active ? '#c9dcee' : this.chapter.fog);
+  }
+
+  animateFire(mesh, dt) {
+    const u = mesh.userData;
+    if (!u || !u.fire) return;
+    const f = 0.86 + Math.sin(this.time * 11) * 0.1 + Math.sin(this.time * 27) * 0.05;
+    const tall = (u.level || 1) >= 3 ? 1.35 : 1;
+    u.fire.scale.set(f * (tall > 1 ? 1.06 : 1), (0.9 + Math.sin(this.time * 9) * 0.12) * tall, f * (tall > 1 ? 1.06 : 1));
+    u.fireCore.scale.set(0.9 + Math.sin(this.time * 15) * 0.08, f * tall, 0.9);
+    if (u.light) u.light.intensity = 2.1 + Math.sin(this.time * 13) * 0.5 + (this.storm.active ? 1.2 : 0);
+    if (u.flag) u.flag.rotation.y = Math.sin(this.time * 2.2) * 0.25;
+  }
+
   /* ── 동료 AI ────────────────────────────────── */
   updateSurvivors(dt) {
-    const furnace = this.pads[0];
+    if (this.role === 'guest') return;
+    const furnace = this.furnacePad().entry;
     for (const s of this.survivors) {
       if (s.wait > 0) { s.wait -= dt; animateRig(s.rig, dt, { moveAmt: 0, t: this.time }); continue; }
       if (s.state === 'seek') {
@@ -777,52 +982,11 @@ export class Game {
     }
   }
 
-  /* ── 눈보라 ─────────────────────────────────── */
-  updateStorm(dt) {
-    const S = this.storm;
-    if (!S.active) {
-      S.next -= dt;
-      if (S.next <= 14 && S.warn <= 0) { S.warn = 1; this.toast('눈보라가 다가오고 있습니다', 'warn'); }
-      if (S.next <= 0) {
-        S.active = true;
-        S.wave += 1;
-        S.t = Math.min(40, STORM.base + STORM.perWave * (S.wave - 1));
-        S.dur = S.t;
-        this.sfx.storm(true);
-        this.ui.storm(this.stormState());
-        this.toast(`눈보라 ${S.wave}차 · 화로 곁을 지키세요!`, 'warn');
-        this.bursts.spawn(new THREE.Vector3(this.player.x, 1.6, this.player.z), {
-          count: 18, color: '#ffffff', size: 0.5, spread: 4, up: 4, life: 0.9,
-        });
-      }
-    } else {
-      S.t -= dt;
-      if (S.t <= 0) {
-        S.active = false;
-        S.warn = 0;
-        S.next = STORM.gap;
-        this.sfx.storm(false);
-        this.ui.storm(this.stormState());
-        this.toast('눈보라가 지나갔습니다', 'good');
-        this.progress.stormWave = S.wave;
-      }
-    }
-  }
-
-  stormState() {
-    return {
-      active: this.storm.active,
-      wave: this.storm.wave,
-      sec: this.storm.active ? Math.ceil(this.storm.t) : Math.ceil(this.storm.next),
-      dur: this.storm.dur || STORM.base,
-      warn: this.storm.next <= 14 && !this.storm.active,
-    };
-  }
-
   /* ── 작업대 강화·판매 ───────────────────────── */
   applyUpgrade(id) {
     const U = UPGRADES[id];
     if (!U) return { ok: false, why: 'unknown' };
+    if (this.role === 'guest') { this.room?.sendAct({ k: 'upgrade', id }); return { ok: true, pending: true }; }
     const lv = this.levels[id];
     if (lv >= U.max) return { ok: false, why: 'max' };
     const cost = U.costs[lv];
@@ -834,8 +998,7 @@ export class Game {
     this.levels[id] += 1;
 
     if (id === 'furnace') {
-      // 화로 모양을 새로
-      const e = this.pads[0];
+      const e = this.furnacePad().entry;
       if (e.mesh) { this.scene.remove(e.mesh); }
       const mesh = makeBuildingMesh('furnace', this.levels.furnace);
       mesh.position.set(e.def.pad.x, 0, e.def.pad.z);
@@ -855,6 +1018,7 @@ export class Game {
   }
 
   sell(res) {
+    if (this.role === 'guest') { this.room?.sendAct({ k: 'sell', res }); return { ok: true, pending: true }; }
     const row = SELL.find((s) => s.res === res);
     if (!row) return { ok: false };
     if ((this.res[res] || 0) < row.give) { this.sfx.deny(); return { ok: false, why: 'cost' }; }
@@ -869,8 +1033,99 @@ export class Game {
     return { ok: true };
   }
 
+  /* ── 챕터 목표 ───────────────────────────────── */
+  goalState() {
+    const state = {
+      built: this.built,
+      stormsSurvived: this.stormsSurvived,
+      wavesCleared: this.events.wavesCleared,
+    };
+    return {
+      chapterId: this.chapterId,
+      def: { id: this.chapter.id, name: this.chapter.name, tag: this.chapter.tag, sub: this.chapter.sub },
+      ...goalSummary(this.chapterId, state),
+      next: nextChapterId(this.chapterId),
+    };
+  }
+
+  checkGoals() {
+    if (this.cleared || this.role === 'guest') return;
+    const state = { built: this.built, stormsSurvived: this.stormsSurvived, wavesCleared: this.events.wavesCleared };
+    const list = goalList(this.chapterId, state);
+    const doneNow = list.filter((g) => g.done).length;
+    if (doneNow !== this._goalDone) {
+      this._goalDone = doneNow;
+      this.ui.goals?.(this.goalState());
+    }
+    // 마지막 목표가 남았으면 이벤트를 조금 더 자주
+    if (doneNow === list.length - 1) this.events.next = Math.min(this.events.next, 14);
+    if (!isCleared(this.chapterId, state)) return;
+    this.clearChapter();
+  }
+
+  clearChapter() {
+    if (this.cleared) return;
+    this.cleared = true;
+    this.events.cancel();
+    const def = this.chapter;
+    this.sfx.upgrade();
+    this.bursts.spawn(new THREE.Vector3(this.player.x, 2, this.player.z), { count: 40, color: '#ffe07a', size: 0.6, spread: 5, up: 7, life: 1.4 });
+    this.toast(`${def.clear} 다음 챕터가 열렸습니다!`, 'good');
+    this.progress.cleared = [...new Set([...(this.progress.cleared || []), this.chapterId])];
+    const next = nextChapterId(this.chapterId);
+    if (next) this.progress.unlocked = Math.max(this.progress.unlocked || 1, next);
+    for (const [k, v] of Object.entries(def.reward || {})) this.addRes(k, v, { text: false });
+    this.save();
+    this.ui.chapterClear?.({
+      chapter: this.chapterId, name: def.name, clear: def.clear, reward: def.reward || {},
+      next, unlocked: this.progress.unlocked, role: this.role,
+    });
+  }
+
+  /* ── 챕터 전환 ───────────────────────────────── */
+  switchChapter(id, { fresh = false } = {}) {
+    const target = chapterDef(id);
+    if (id === this.chapterId && !fresh) return false;
+    // 지금 챕터 상태를 저장해 두고
+    this.stashChapterState();
+    if (fresh) {
+      this.progress.saved = this.progress.saved || {};
+      delete this.progress.saved[id];
+      // 새 챕터는 시작 자원으로
+      this.progress.chapter = id;
+      const st = { res: { ...target.start.res }, built: {}, pads: {}, levels: this.levels, fuel: 0, stormWave: 0, playTime: 0, pos: target.start.pos };
+      this.progress.saved[id] = st;
+    }
+    this.progress.chapter = id;
+    window.location.reload();
+    return true;
+  }
+
+  stashChapterState() {
+    this.progress.saved = this.progress.saved || {};
+    this.progress.chapter = this.chapterId;
+    const pads = {};
+    for (const e of this.pads) if (!e.built && Object.keys(e.paid || {}).length) pads[e.def.id] = { ...e.paid };
+    this.progress.res = { ...this.res };
+    this.progress.built = { ...this.built };
+    this.progress.pads = pads;
+    this.progress.levels = { ...this.levels };
+    this.progress.fuel = this.fuel;
+    this.progress.stormWave = this.storm.wave;
+    this.progress.playTime = this.playTime;
+    this.progress.pos = { x: this.player.x, z: this.player.z };
+    this.progress.saved[this.chapterId] = {
+      res: { ...this.res }, built: { ...this.built }, pads,
+      levels: { ...this.levels }, fuel: this.fuel, stormWave: this.storm.wave,
+      playTime: this.playTime, pos: { x: +this.player.x.toFixed(2), z: +this.player.z.toFixed(2) },
+    };
+    this.progress.baseLevel = this.baseLevel();
+    this.progress.bestLevel = Math.max(this.progress.bestLevel || 1, this.baseLevel());
+  }
+
   resetAll() {
-    this.res = { ...START.res };
+    const def = this.chapter;
+    this.res = { ...def.start.res };
     this.built = {};
     this.levels = { furnace: 1, axe: 0, bag: 0, speed: 0 };
     this.progress.built = {};
@@ -880,10 +1135,17 @@ export class Game {
     this.progress.bag = 0;
     this.progress.speed = 0;
     this.progress.stormWave = 0;
-    this.player.x = START.pos.x; this.player.z = START.pos.z;
+    this.progress.saved = {};
+    this.progress.chapter = this.chapterId;
+    this.progress.cleared = [];
+    this.progress.unlocked = 1;
+    this.player.x = def.start.pos.x; this.player.z = def.start.pos.z;
     this.warmth = WARMTH.max;
     this.fuel = 0;
-    this.storm = { active: false, wave: 0, next: STORM.first, t: 0, warn: 0 };
+    this.storm = { active: false, wave: 0, next: def.storm.first, t: 0, warn: 0, dur: 0 };
+    this.stormsSurvived = 0;
+    this.cleared = false;
+    this.events.reset();
     for (const e of this.pads) {
       e.built = false; e.pad.built = false; e.paid = {}; e.anim = 0; e.padTimer = 0;
       if (e.mesh) { this.scene.remove(e.mesh); e.mesh = null; }
@@ -894,22 +1156,16 @@ export class Game {
     this.world.resetTrees();
     this.save();
     this.ui.hud(this.snapshot());
-    this.ui.refresh();
+    this.ui.goals?.(this.goalState());
+    this.ui.refresh?.();
   }
 
   /* ── 저장 ───────────────────────────────────── */
   save() {
-    this.progress.res = { ...this.res };
-    this.progress.built = this.built;
-    this.progress.furnace = this.levels.furnace;
-    this.progress.axe = this.levels.axe;
-    this.progress.bag = this.levels.bag;
-    this.progress.speed = this.levels.speed;
-    this.progress.muted = this.muted;
-    this.progress.baseLevel = this.baseLevel();
-    this.progress.playTime = this.playTime;
-    this.progress.stormWave = this.storm.wave;
+    if (this.role === 'guest') return;
+    this.stashChapterState();
     saveProgress(this.progress);
+    mirrorActiveSlot(this.progress);
     this.dirty = false;
   }
 
@@ -926,7 +1182,6 @@ export class Game {
     this._look = this._look || look.clone();
     this._look.lerp(look, Math.min(1, dt * 4.2));
     this.camera.lookAt(this._look);
-    // 눈보라 때 살짝 흔들림
     if (this.storm.active) {
       const s = 0.07;
       this.camera.position.x += Math.sin(this.time * 23) * s;
@@ -935,39 +1190,311 @@ export class Game {
   }
 
   /* ── 바깥에서 읽는 상태 ─────────────────────── */
+  playerPoints() {
+    const pts = [{ id: this.me.id, x: this.player.x, z: this.player.z }];
+    for (const [id, r] of this.remotes) pts.push({ id, x: r.x, z: r.z });
+    return pts;
+  }
+
   snapshot() {
     const pad = this.padInside;
     return {
       ready: this.ready,
       mode: this.mode,
+      role: this.role,
+      chapterId: this.chapterId,
+      chapter: { id: this.chapter.id, name: this.chapter.name, tag: this.chapter.tag },
+      cleared: this.cleared,
       player: { x: +this.player.x.toFixed(2), z: +this.player.z.toFixed(2) },
       res: { ...this.res },
       built: { ...this.built },
       baseLevel: this.baseLevel(),
       levels: { ...this.levels },
       fuel: Math.round(this.fuel),
+      furnaceBroken: this.events.furnaceBroken,
       warmth: Math.round(this.warmth),
       storm: this.stormState(),
       pad: pad ? { id: pad.def.id, paid: { ...pad.paid }, cost: pad.def.cost } : null,
       caps: this.cap(),
       survivors: this.survivors.length,
+      goals: this.goalState(),
+      event: this.events.hudState(),
+      players: this.playerPoints(),
       fps: Math.round(this.fps),
       time: +this.time.toFixed(1),
       dbg: {
         bg: this.scene.background ? this.scene.background.getHexString() : null,
         groundVisible: this.world.ground.visible,
-        groundParent: !!this.world.ground.parent,
-        textures: this.renderer.info.memory.textures,
-        geometries: this.renderer.info.memory.geometries,
         calls: this.renderer.info.render.calls,
       },
     };
   }
+
+  /** 친구 방에 붙거나(방장/참가자) 혼자로 돌아옵니다 */
+  attachRoom(room, nextRole = 'solo') {
+    this.room = room || null;
+    this.role = room ? nextRole : 'solo';
+    if (room) {
+      this.me = { id: room.id, nick: room.nick || '나' };
+      this.bindRoom(room);
+    } else {
+      this.me = { id: 'host', nick: this.me?.nick || '나' };
+    }
+    // 이름표 갱신
+    if (this.myTag) { this.rig.group.remove(this.myTag); this.myTag = null; }
+    const tag = makeTag(this.me.nick || '나');
+    tag.position.y = 2.5;
+    tag.visible = this.role !== 'solo';
+    this.rig.group.add(tag);
+    this.myTag = tag;
+    if (this.role === 'solo') {
+      for (const id of [...this.remotes.keys()]) this.removeRemote(id);
+    }
+    return this;
+  }
+
+  /* ── 네트워크: 방장 ─────────────────────────── */
+  bindRoom(room) {
+    if (this.role === 'host') {
+      room.onInput((from, msg) => this.applyGuestInput(from, msg));
+      room.onAct((from, act) => this.applyGuestAct(from, act));
+    } else if (this.role === 'guest') {
+      room.onState((msg) => this.applyHostState(msg));
+    }
+  }
+
+  netState() {
+    const S = this.storm;
+    return {
+      v: 1,
+      ch: this.chapterId,
+      t: +this.playTime.toFixed(1),
+      clock: +this.time.toFixed(1),
+      players: this.playerPoints().map((p) => {
+        if (p.id === this.me.id) return [p.id, this.me.nick, +p.x.toFixed(2), +p.z.toFixed(2), +this.player.facing.toFixed(2), +this.player.moving.toFixed(2)];
+        const r = this.remotes.get(p.id);
+        return [p.id, r?.nick || '친구', +p.x.toFixed(2), +p.z.toFixed(2), +(r?.f || 0).toFixed(2), +(r?.mv || 0).toFixed(2)];
+      }),
+      res: this.res,
+      built: this.built,
+      pads: Object.fromEntries(this.pads.filter((e) => !e.built && Object.keys(e.paid).length).map((e) => [e.def.id, e.paid])),
+      levels: this.levels,
+      fuel: +this.fuel.toFixed(1),
+      warmth: Math.round(this.warmth),
+      storm: { a: S.active ? 1 : 0, w: S.wave, t: +(S.active ? S.t : S.next).toFixed(1), d: S.dur || 0, warn: S.next <= 14 && !S.active ? 1 : 0 },
+      storms: this.stormsSurvived,
+      cleared: this.cleared ? 1 : 0,
+      goals: this.goalState().list.map((g) => [g.id, g.done ? 1 : 0, g.have, g.need]),
+      event: this.events.snapshot(),
+      trees: this.world.chopTrees.map((tr) => (tr.alive ? 1 : 0)),
+      ores: this.ores.map((o) => (o.alive ? o.hp : 0)),
+      coal: this.coals.map((o) => (o.alive ? o.hp : 0)),
+      crates: this.crates.map((c) => (c.alive ? 1 : 0)),
+      boars: this.boars.map((b) => [+b.x.toFixed(2), +b.z.toFixed(2), b.alive ? 1 : 0]),
+    };
+  }
+
+  applyGuestInput(id, msg) {
+    let r = this.remotes.get(id);
+    if (!r) { this.addRemote(id, msg.nick || '친구', msg.x, msg.z); r = this.remotes.get(id); }
+    if (!r || !msg) return;
+    r.tx = msg.x; r.tz = msg.z; r.f = msg.f; r.mv = msg.mv;
+  }
+
+  applyGuestAct(id, act) {
+    if (!act || !act.k) return;
+    const r = this.remotes.get(id);
+    const pos = r ? { x: r.x, z: r.z } : { x: this.player.x, z: this.player.z };
+    if (act.k === 'hit') {
+      const list = act.t === 'tree' ? this.world.chopTrees
+        : act.t === 'ore' ? this.ores
+          : act.t === 'coal' ? this.coals
+            : act.t === 'crate' ? this.crates : this.boars;
+      const node = list?.[act.i];
+      if (!node || !node.alive) return;
+      if (Math.hypot(pos.x - node.x, pos.z - node.z) > 3.6) return;
+      this.hitNode({ node, kind: act.t, idx: act.i }, id);
+    } else if (act.k === 'put') {
+      const e = this.pads.find((p) => p.def.id === act.pad);
+      if (!e || e.built) return;
+      const p = e.def.pad;
+      if (Math.abs(pos.x - p.x) > p.w / 2 + 1.2 || Math.abs(pos.z - p.z) > p.d / 2 + 1.2) return;
+      this.contribute(e, 0.4, id);
+    } else if (act.k === 'feed') {
+      const f = this.furnacePad();
+      if (!f.entry.built) return;
+      if (Math.hypot(pos.x - f.x, pos.z - f.z) > 4.2) return;
+      if (this.fuel >= 96) return;
+      if (this.res.wood > 0) {
+        this.res.wood -= 1;
+        this.fuel = Math.min(100, this.fuel + 9);
+        this.sfx.tick();
+        this.texts.show('+연료', new THREE.Vector3(f.x, 3.2, f.z), '#ffd479', 2.6);
+      }
+    } else if (act.k === 'upgrade') {
+      this.applyUpgrade(act.id);
+    } else if (act.k === 'sell') {
+      this.sell(act.res);
+    }
+  }
+
+  addRemote(id, nick, x, z) {
+    if (this.remotes.has(id)) return this.remotes.get(id);
+    const idx = this.remotes.size;
+    const rig = makeCharacter({ kind: 'friend' });
+    rig.group.scale.setScalar(1.2);
+    rig.group.position.set(x || 0, 0, z || 0);
+    const tag = makeTag(nick || '친구');
+    rig.group.add(tag);
+    const ringColor = PEER_COLORS[(idx + 1) % PEER_COLORS.length];
+    if (rig.ring) { rig.ring.material.color.set(ringColor); rig.ring.visible = true; rig.ringInner.visible = true; }
+    this.scene.add(rig.group);
+    const r = { rig, x: x || 0, z: z || 0, tx: x || 0, tz: z || 0, f: 0, mv: 0, nick: nick || '친구' };
+    this.remotes.set(id, r);
+    this.remoteOrder.push(id);
+    return r;
+  }
+
+  removeRemote(id) {
+    const r = this.remotes.get(id);
+    if (!r) return;
+    this.scene.remove(r.rig.group);
+    this.remotes.delete(id);
+    this.remoteOrder = this.remoteOrder.filter((v) => v !== id);
+  }
+
+  updateRemotes(dt) {
+    for (const r of this.remotes.values()) {
+      r.x = damp(r.x, r.tx, 12, dt);
+      r.z = damp(r.z, r.tz, 12, dt);
+      r.rig.group.position.set(r.x, 0, r.z);
+      const want = Math.atan2(r.tx - r.x, r.tz - r.z);
+      if (Math.hypot(r.tx - r.x, r.tz - r.z) > 0.05) r.f = r.f + shortAngle(want - r.f) * Math.min(1, dt * 10);
+      r.rig.group.rotation.y = r.f;
+      animateRig(r.rig, dt, { moveAmt: Math.min(1, r.mv || 0), t: this.time + r.x });
+    }
+  }
+
+  /* ── 네트워크: 참가자 ───────────────────────── */
+  applyHostState(s) {
+    if (!s || s.ch !== this.chapterId) return;
+    this.playTime = s.t;
+    this.res = { ...s.res };
+    this.built = { ...s.built };
+    this.levels = { ...s.levels };
+    this.fuel = s.fuel;
+    this.stormsSurvived = s.storms || 0;
+    if (s.storm) {
+      this.storm = {
+        active: !!s.storm.a, wave: s.storm.w, next: s.storm.a ? 0 : s.storm.t,
+        t: s.storm.a ? s.storm.t : 0, dur: s.storm.d, warn: !!s.storm.warn,
+        drainScale: this.chapter.storm.drain,
+      };
+    }
+    // 건설 존 자원
+    for (const e of this.pads) {
+      if (e.built) { e.pad.update(0.016, this.time, e.paid, false); continue; }
+      const paid = s.pads?.[e.def.id] || {};
+      e.paid = { ...paid };
+      const wasBuilt = !!s.built[e.def.id];
+      if (wasBuilt && !e.built) {
+        // 방장이 지은 건물을 지금 세웁니다
+        e.built = true; e.pad.built = true;
+        const mesh = makeBuildingMesh(e.def.id, this.levels.furnace);
+        mesh.position.set(e.def.pad.x, 0, e.def.pad.z);
+        this.scene.add(mesh);
+        e.mesh = mesh;
+        this.bursts.spawn(new THREE.Vector3(e.def.pad.x, 0.6, e.def.pad.z), { count: 16, color: '#ffffff', size: 0.45, spread: 2.6, up: 4, life: 0.8 });
+      }
+    }
+    if (s.built.tent && !this.survivors.length) this.spawnSurvivors(true);
+    // 노드 상태
+    s.trees?.forEach((alive, i) => {
+      const tr = this.world.chopTrees[i];
+      if (!tr) return;
+      if (!alive && tr.alive) { tr.alive = false; tr.group.visible = false; }
+      else if (alive && !tr.alive) { tr.alive = true; tr.hp = tr.maxHp; tr.group.visible = true; }
+    });
+    s.ores?.forEach((hp, i) => {
+      const o = this.ores[i];
+      if (!o) return;
+      o.hp = hp;
+      const alive = hp > 0;
+      if (o.alive !== alive) { o.alive = alive; o.group.visible = alive; }
+      if (alive) o.hp = hp;
+    });
+    s.coal?.forEach((hp, i) => {
+      const o = this.coals[i];
+      if (!o) return;
+      o.hp = hp;
+      const alive = hp > 0;
+      if (o.alive !== alive) { o.alive = alive; o.group.visible = alive; }
+    });
+    s.crates?.forEach((alive, i) => {
+      const c = this.crates[i];
+      if (!c) return;
+      const on = !!alive;
+      if (c.alive !== on) { c.alive = on; c.group.visible = on; }
+    });
+    s.boars?.forEach(([x, z, alive], i) => {
+      const b = this.boars[i];
+      if (!b) return;
+      b.x = x; b.z = z;
+      b.alive = !!alive;
+      b.group.visible = b.alive;
+      b.group.position.set(x, 0, z);
+    });
+    // 다른 플레이어
+    const seen = new Set();
+    for (const [id, nick, x, z, f, mv] of s.players || []) {
+      if (id === this.me.id) continue;
+      seen.add(id);
+      const r = this.remotes.get(id) || this.addRemote(id, nick, x, z);
+      r.nick = nick;
+      r.tx = x; r.tz = z; r.f = f; r.mv = mv;
+    }
+    for (const id of [...this.remotes.keys()]) if (!seen.has(id)) this.removeRemote(id);
+    // 이벤트
+    this.events.apply(s.event);
+    // 목표·클리어
+    this._netGoals = s.goals;
+    this.ui.goals?.({
+      chapterId: this.chapterId,
+      def: { id: this.chapter.id, name: this.chapter.name, tag: this.chapter.tag, sub: this.chapter.sub },
+      list: (s.goals || []).map(([id, done, have, need]) => ({ id, done: !!done, have, need, label: labelOf(this.chapterId, id) })),
+      done: (s.goals || []).filter(([, d]) => d).length,
+      total: (s.goals || []).length,
+      next: nextChapterId(this.chapterId),
+      role: 'guest',
+    });
+    if (s.cleared && !this.cleared) {
+      this.cleared = true;
+      this.ui.chapterClear?.({
+        chapter: this.chapterId, name: this.chapter.name, clear: this.chapter.clear,
+        reward: this.chapter.reward || {}, next: nextChapterId(this.chapterId),
+        unlocked: this.progress.unlocked, role: 'guest',
+      });
+    }
+    this.ui.players?.(s.players || []);
+  }
+
 }
 
 const easeBack = (t) => {
   const c1 = 1.70158, c3 = c1 + 1;
   return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+};
+
+const shortAngle = (a) => {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+};
+
+const labelOf = (chapterId, id) => {
+  const def = chapterDef(chapterId);
+  const g = def.goals.find((x) => x.id === id);
+  return g ? g.label : id;
 };
 
 /* ── 자원이 날아가는 연출 ───────────────────────── */
