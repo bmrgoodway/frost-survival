@@ -520,7 +520,21 @@ function paintRoomPlayers() {
 }
 
 function wireRoom(room) {
-  room.on('players', (list) => { paintRoomPlayers(); ui.players(list); });
+  room.on('players', (list) => {
+    // 최대 4명 — 늦게 들어온 사람이 스스로 나갑니다 (방장이 맨 앞)
+    const meIdx = list.findIndex((p) => p.id === net?.id);
+    if (meIdx >= 4) {
+      roomMsg('방이 가득 찼습니다 (최대 4명)', true);
+      toast('방이 가득 찼습니다 · 친구에게 새 방을 만들어 달라고 하세요', 'warn');
+      net?.leave();
+      net = null;
+      if (role === 'guest' && game) { game.attachRoom(null, 'solo'); $('#room-chip').classList.add('hidden'); }
+      role = 'solo';
+      return;
+    }
+    paintRoomPlayers();
+    ui.players(list);
+  });
   room.on('status', (s) => { if (s === 'CHANNEL_ERROR' || s === 'TIMED_OUT') roomMsg('연결이 불안정합니다 · 다시 시도합니다', true); });
   room.on('error', () => roomMsg('연결이 끊겼습니다 · 잠시 뒤 다시 시도해 주세요', true));
   room.on('hello', () => {
