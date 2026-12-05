@@ -6,6 +6,7 @@ import { loadProgress, resetProgress } from './game/progress.js';
 
 const $ = (sel) => document.querySelector(sel);
 const progress = loadProgress();
+document.body.classList.add('menu');
 
 const el = (tag, cls, text) => {
   const n = document.createElement(tag);
@@ -141,6 +142,7 @@ $('#best-level').textContent = `Lv.${Math.max(1, progress.bestLevel || 1)}`;
 
 function startGame() {
   if (!startScreen.classList.contains('hidden')) startScreen.classList.add('hidden');
+  document.body.classList.remove('menu');
   game.start();
   last.move = false;
   $('#move-hint').classList.remove('gone');
