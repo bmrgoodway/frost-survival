@@ -66,6 +66,7 @@ export class World {
     };
     pile(-13.6, 4.4, 0.2);
     pile(13.2, 3.2, -0.3);
+    pile(-3.2, 12.6, 0.55);
 
     // 기지 랜턴 기둥
     const lantern = (x, z) => {
@@ -86,7 +87,8 @@ export class World {
     lantern(3.5, 2.2);
 
     // 눈더미
-    for (const [x, z, r] of [[-15.5, 17.5, 1.7], [16.5, 16.8, 2.1], [-20.5, 1.5, 1.5], [20.5, 12.5, 1.8], [-8.5, 19.2, 1.4]]) {
+    for (const [x, z, r] of [[-15.5, 17.5, 1.7], [16.5, 16.8, 2.1], [-20.5, 1.5, 1.5], [20.5, 12.5, 1.8], [-8.5, 19.2, 1.4],
+      [0.6, 9.4, 1.3], [-5.4, 15.2, 1.1], [5.2, 14.6, 1.2], [2.4, 12.9, 0.9]]) {
       const m = new THREE.Mesh(new THREE.SphereGeometry(r, 9, 6), snowM);
       m.position.set(x, -r * 0.45, z);
       m.scale.set(1.3, 0.55, 1);
@@ -115,8 +117,16 @@ export class World {
     sled.rotation.y = 0.6;
     this.group.add(sled);
 
+    // 작은 어린 전나무 (기지 마당)
+    for (const [x, z, sc] of [[-6.3, 9.2, 0.55], [6.4, 12.9, 0.5], [-4.6, 6.2, 0.45]]) {
+      const t = makeTree(sc);
+      t.position.set(x, 0, z);
+      t.rotation.y = rnd(0, 6);
+      this.group.add(t);
+    }
+
     // 돌무더기
-    for (const [x, z, n] of [[-6.2, 12.6, 3], [6.6, 13.2, 2]]) {
+    for (const [x, z, n] of [[-6.2, 12.6, 3], [6.6, 13.2, 2], [3.4, 10.4, 2]]) {
       for (let i = 0; i < n; i++) {
         const r = new THREE.Mesh(new THREE.DodecahedronGeometry(0.26, 0), stoneM);
         r.position.set(x + rnd(-0.3, 0.3), 0.2, z + rnd(-0.3, 0.3));
