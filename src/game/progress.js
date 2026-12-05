@@ -1,7 +1,7 @@
 // 진행 상황 저장 — src/store.js 가 앞에 'frost-survival:' 를 붙여 주므로
 // 실제 localStorage 이름은 'frost-survival:progress' 가 됩니다.
 import { local } from '../store.js';
-import { START, CAP_BASE } from './defs.js';
+import { START, CAP_BASE, CAP_PER_BAG } from './defs.js';
 
 const KEY = 'progress';
 
@@ -42,6 +42,9 @@ export function loadProgress() {
     p.playTime = Number.isFinite(raw.playTime) ? raw.playTime : 0;
     p.bestLevel = Math.max(1, num(raw.bestLevel, 1));
   }
+  // 저장된 자원이 지금 가방 한도를 넘어 있으면 한도까지만 남깁니다
+  const cap = CAP_BASE + p.bag * CAP_PER_BAG;
+  for (const k of Object.keys(p.res)) p.res[k] = Math.min(p.res[k], cap);
   p.baseLevel = 1 + Object.keys(p.built).filter((k) => p.built[k]).length;
   p.bestLevel = Math.max(p.bestLevel, p.baseLevel);
   return p;
