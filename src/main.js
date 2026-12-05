@@ -842,8 +842,8 @@ $('#pn-close').addEventListener('click', closePanel);
 panel.addEventListener('pointerdown', (e) => { if (e.target === panel) closePanel(); });
 
 function refreshPanel(snap) {
-  if (!snap) return;
-  const s = snap;
+  const s = snap || game?.snapshot();
+  if (!s) return;
   $('#pn-level').textContent = `Lv.${s.baseLevel}`;
   const boiler = s.built.boiler ? 4 : 0;
   const temp = Math.round(-13 + s.levels.furnace * 6 + Math.min(8, s.fuel * 0.08) + boiler + (s.furnaceBroken ? 8 : 0) - (s.storm.active ? 7 : 0));
